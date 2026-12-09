@@ -1,0 +1,394 @@
+mod adb;
+mod diagnostics;
+mod mdns;
+
+use adb::{
+    AdbManager, ApkMetadata, RemovedSystemApp, SavedWatchProfile, WatchApp, WatchTelemetry,
+    WatchTweaks,
+};
+use diagnostics::DiagnosticReport;
+use mdns::DiscoveredWatch;
+use std::fs;
+use std::time::UNIX_EPOCH;
+use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_shell::ShellExt;
+
+#[tauri::command]
+async fn scan_watches(timeout_ms: Option<u64>) -> Result<Vec<DiscoveredWatch>, DiagnosticReport> {
+    mdns::scan_wifi_watches(timeout_ms.unwrap_or(3500))
+        .await
+        .map_err(|e| DiagnosticReport::from_adb_error("Wi-Fi mDNS scan", &e))
+}
+
+#[tauri::command]
+async fn pair_watch(
+    state: State<'_, AdbManager>,
+    ip: String,
+    port: u16,
+    code: String,
+) -> Result<String, DiagnosticReport> {
+    state.pair_watch(&ip, port, &code).await
+}
+
+#[tauri::command]
+async fn connect_watch(
+    state: State<'_, AdbManager>,
+    ip: String,
+    port: u16,
+) -> Result<String, DiagnosticReport> {
+    state.connect_watch(&ip, port).await
+}
+
+#[tauri::command]
+async fn disconnect_watch(
+    state: State<'_, AdbManager>,
+    target: Option<String>,
+) -> Result<String, DiagnosticReport> {
+    state.disconnect_watch(target.as_deref()).await
+}
+
+#[tauri::command]
+async fn get_watch_telemetry(
+    state: State<'_, AdbManager>,
+    target: Option<String>,
+) -> Result<WatchTelemetry, DiagnosticReport> {
+    state.get_telemetry(target.as_deref()).await
+}
+
+#[tauri::command]
+async fn list_watch_apps(
+    state: State<'_, AdbManager>,
+    target: Option<String>,
+) -> Result<Vec<WatchApp>, DiagnosticReport> {
+    state.list_packages(target.as_deref()).await
+}
+
+#[tauri::command]
+async fn inspect_apk_file(file_path: String) -> Result<ApkMetadata, DiagnosticReport> {
+    AdbManager::inspect_apk(&file_path)
+}
+
+#[tauri::command]
+async fn install_apk_file(
+    state: State<'_, AdbManager>,
+    file_path: String,
+    target: Option<String>,
+) -> Result<String, DiagnosticReport> {
+    state.install_apk(&file_path, target.as_deref()).await
+}
+
+#[tauri::command]
+async fn uninstall_user_app(
+    state: State<'_, AdbManager>,
+    package_name: String,
+    target: Option<String>,
+) -> Result<String, DiagnosticReport> {
+    state
+        .uninstall_user_app(&package_name, target.as_deref())
+        .await
+}
+
+#[tauri::command]
+async fn disable_system_app(
+    state: State<'_, AdbManager>,
+    package_name: String,
+    label: String,
+    target: Option<String>,
+) -> Result<String, DiagnosticReport> {
+    state
+        .disable_system_app(&package_name, &label, target.as_deref())
+        .await
+}
+
+#[tauri::command]
+async fn restore_system_app(
+    state: State<'_, AdbManager>,
+    package_name: String,
+    target: Option<String>,
+) -> Result<String, DiagnosticReport> {
+    state
+        .restore_system_app(&package_name, target.as_deref())
+        .await
+}
+
+#[tauri::command]
+async fn get_removed_system_apps() -> Result<Vec<RemovedSystemApp>, DiagnosticReport> {
+    AdbManager::get_removed_system_apps()
+}
+
+#[tauri::command]
+async fn reboot_watch(
+    state: State<'_, AdbManager>,
+    target: Option<String>,
+) -> Result<String, DiagnosticReport> {
+    state.reboot_watch(target.as_deref()).await
+}
+
+#[tauri::command]
+async fn send_watch_keyevent(
+    state: State<'_, AdbManager>,
+    keycode: u16,
+    target: Option<String>,
+) -> Result<String, DiagnosticReport> {
+    state.send_keyevent(keycode, target.as_deref()).await
+}
+
+#[tauri::command]
+async fn open_external_url(app: tauri::AppHandle, url: String) -> Result<(), DiagnosticReport> {
+    if !url.starts_with("https://") {
+        return Err(DiagnosticReport::from_adb_error(
+            "Open URL",
+            "Only HTTPS URLs are permitted.",
+        ));
+    }
+    #[allow(deprecated)]
+    app.shell().open(&url, None).map_err(|e| {
+        DiagnosticReport::from_adb_error("Open browser", &format!("Failed to open URL: {e}"))
+    })
+}
+
+#[tauri::command]
+async fn open_apkmirror_webview(app: tauri::AppHandle, url: String) -> Result<(), DiagnosticReport> {
+    if !url.starts_with("https://www.apkmirror.com/") {
+        return Err(DiagnosticReport::from_adb_error(
+            "Open APKMirror",
+            "Only APKMirror HTTPS URLs are permitted.",
+        ));
+    }
+    let parsed: tauri::Url = url.parse().map_err(|e| {
+        DiagnosticReport::from_adb_error("Open APKMirror", &format!("Invalid URL: {e}"))
+    })?;
+
+    if let Some(existing) = app.get_webview_window("apkmirror") {
+        let _ = existing.navigate(parsed);
+        let _ = existing.set_focus();
+        return Ok(());
+    }
+
+    WebviewWindowBuilder::new(&app, "apkmirror", WebviewUrl::External(parsed))
+        .title("APKMirror — Download Watch Face")
+        .inner_size(1024.0, 720.0)
+        .resizable(true)
+        .build()
+        .map_err(|e| {
+            DiagnosticReport::from_adb_error("Open APKMirror", &format!("Window error: {e}"))
+        })?;
+
+    Ok(())
+}
+
+#[tauri::command]
+async fn close_apkmirror_webview(app: tauri::AppHandle) -> Result<(), DiagnosticReport> {
+    if let Some(existing) = app.get_webview_window("apkmirror") {
+        let _ = existing.close();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn capture_watch_screenshot(
+    state: State<'_, AdbManager>,
+    target: Option<String>,
+) -> Result<String, DiagnosticReport> {
+    state.capture_screenshot(target.as_deref()).await
+}
+
+#[tauri::command]
+async fn get_watch_tweaks(
+    state: State<'_, AdbManager>,
+    target: Option<String>,
+) -> Result<WatchTweaks, DiagnosticReport> {
+    state.get_tweaks(target.as_deref()).await
+}
+
+#[tauri::command]
+async fn set_watch_density(
+    state: State<'_, AdbManager>,
+    density: Option<u32>,
+    target: Option<String>,
+) -> Result<String, DiagnosticReport> {
+    state.set_density(density, target.as_deref()).await
+}
+
+#[tauri::command]
+async fn set_watch_animation_scale(
+    state: State<'_, AdbManager>,
+    scale: f32,
+    target: Option<String>,
+) -> Result<String, DiagnosticReport> {
+    state.set_animation_scale(scale, target.as_deref()).await
+}
+
+#[tauri::command]
+async fn push_file_to_watch(
+    state: State<'_, AdbManager>,
+    file_path: String,
+    target: Option<String>,
+) -> Result<String, DiagnosticReport> {
+    state.push_file(&file_path, target.as_deref()).await
+}
+
+#[tauri::command]
+async fn get_saved_watches() -> Result<Vec<SavedWatchProfile>, DiagnosticReport> {
+    AdbManager::get_saved_watches()
+}
+
+#[tauri::command]
+async fn save_watch_profile(profile: SavedWatchProfile) -> Result<(), DiagnosticReport> {
+    AdbManager::save_watch_profile(profile)
+}
+
+#[tauri::command]
+async fn get_pc_wifi_ssid() -> Result<Option<String>, DiagnosticReport> {
+    #[cfg(target_os = "windows")]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        let output = tokio::process::Command::new("netsh")
+            .args(["wlan", "show", "interfaces"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .await;
+
+        if let Ok(out) = output {
+            let text = String::from_utf8_lossy(&out.stdout);
+            for line in text.lines() {
+                let trimmed = line.trim();
+                if trimmed.starts_with("SSID") && !trimmed.starts_with("SSID BSSID") {
+                    if let Some((_, val)) = trimmed.split_once(':') {
+                        let ssid = val.trim().to_string();
+                        if !ssid.is_empty() {
+                            return Ok(Some(ssid));
+                        }
+                    }
+                }
+            }
+        }
+        return Ok(None);
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let output = tokio::process::Command::new("networksetup")
+            .args(["-getairportnetwork", "en0"])
+            .output()
+            .await;
+        if let Ok(out) = output {
+            let text = String::from_utf8_lossy(&out.stdout);
+            if let Some((_, val)) = text.split_once(':') {
+                let ssid = val.trim().to_string();
+                if !ssid.is_empty() && !ssid.to_lowercase().contains("not associated") {
+                    return Ok(Some(ssid));
+                }
+            }
+        }
+        return Ok(None);
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let output = tokio::process::Command::new("iwgetid")
+            .args(["-r"])
+            .output()
+            .await;
+        if let Ok(out) = output {
+            let ssid = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !ssid.is_empty() {
+                return Ok(Some(ssid));
+            }
+        }
+        return Ok(None);
+    }
+}
+
+#[tauri::command]
+async fn find_recent_downloaded_apk(since_epoch_ms: u64) -> Result<Option<String>, DiagnosticReport> {
+    let Some(downloads_dir) = dirs::download_dir() else {
+        return Ok(None);
+    };
+    let Ok(entries) = fs::read_dir(&downloads_dir) else {
+        return Ok(None);
+    };
+
+    let mut newest: Option<(u64, String)> = None;
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_lowercase())
+            .unwrap_or_default();
+
+        if !matches!(ext.as_str(), "apk" | "apkm" | "xapk" | "apks") {
+            continue;
+        }
+
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if meta.len() == 0 {
+            continue;
+        }
+
+        let modified_ms = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+
+        if modified_ms >= since_epoch_ms {
+            let path_str = path.to_string_lossy().to_string();
+            if newest
+                .as_ref()
+                .map(|(ts, _)| modified_ms > *ts)
+                .unwrap_or(true)
+            {
+                newest = Some((modified_ms, path_str));
+            }
+        }
+    }
+
+    Ok(newest.map(|(_, p)| p))
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_shell::init())
+        .manage(AdbManager::new())
+        .invoke_handler(tauri::generate_handler![
+            scan_watches,
+            pair_watch,
+            connect_watch,
+            disconnect_watch,
+            get_watch_telemetry,
+            list_watch_apps,
+            inspect_apk_file,
+            install_apk_file,
+            uninstall_user_app,
+            disable_system_app,
+            restore_system_app,
+            get_removed_system_apps,
+            reboot_watch,
+            send_watch_keyevent,
+            open_external_url,
+            open_apkmirror_webview,
+            close_apkmirror_webview,
+            find_recent_downloaded_apk,
+            capture_watch_screenshot,
+            get_watch_tweaks,
+            set_watch_density,
+            set_watch_animation_scale,
+            push_file_to_watch,
+            get_saved_watches,
+            save_watch_profile,
+            get_pc_wifi_ssid,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running WearBridge");
+}

@@ -1,0 +1,2 @@
+# Place platform-specific adb sidecar binaries here for release builds:
+# e.g. adb-x86_64-pc-windows-msvc.exe or adb-aarch64-apple-darwin
