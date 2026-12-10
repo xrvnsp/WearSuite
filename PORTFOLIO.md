@@ -1,8 +1,12 @@
+<p align="center">
+  <img src="src-tauri/icons/icon.png" alt="WearSuite Icon" width="96" height="96" />
+</p>
+
 # WearSuite — Wi-Fi Companion for Galaxy Watch & Wear OS
 
 > A lightweight, One UI–inspired desktop companion for Samsung Galaxy Watch (Wear OS 3/4/5+) built with **Tauri v2**, **React 18**, **TypeScript**, **Tailwind CSS**, and **Rust**.
 
-**Repository:** [github.com/xrvnsp/WearBridge](https://github.com/xrvnsp/WearBridge)  
+**Repository:** [github.com/xrvnsp/WearSuite](https://github.com/xrvnsp/WearSuite)  
 **Platform:** Windows (x64 MSI & NSIS Installer)  
 **Stack:** Tauri v2 · Rust (`tokio`, `mdns-sd`, `zip`) · React 18 · TypeScript · Tailwind CSS
 
