@@ -1,6 +1,6 @@
-# WearBridge — Wi-Fi Companion for Galaxy Watch & Wear OS
+# WearSuite — Wi-Fi Companion for Galaxy Watch & Wear OS
 
-**WearBridge** is a lightweight, One UI–inspired desktop companion for Samsung Galaxy Watch (Wear OS 3/4/5+) built with **Tauri v2**, **React 18 + TypeScript**, **Tailwind CSS**, and **Rust**. It replaces manual IP/port typing and command-line ADB with zero-config Wi-Fi discovery, a guided circular-watch onboarding wizard, drag-and-drop APK/bundle sideloading, live watch screen mirroring, and safe system app management.
+**WearSuite** is a lightweight, One UI–inspired desktop companion for Samsung Galaxy Watch (Wear OS 3/4/5+) built with **Tauri v2**, **React 18 + TypeScript**, **Tailwind CSS**, and **Rust**. It replaces manual IP/port typing and command-line ADB with zero-config Wi-Fi discovery, a guided circular-watch onboarding wizard, drag-and-drop APK/bundle sideloading, live watch screen mirroring, and safe system app management.
 
 - **Download Windows Installers (`.exe` / `.msi`):** [GitHub Releases](https://github.com/xrvnsp/WearBridge/releases/latest) *(bundled with `adb.exe` — no separate Platform Tools install required)*
 - **License:** [MIT](LICENSE)

@@ -1,4 +1,4 @@
-# WearBridge — Wi-Fi Companion for Galaxy Watch & Wear OS
+# WearSuite — Wi-Fi Companion for Galaxy Watch & Wear OS
 
 > A lightweight, One UI–inspired desktop companion for Samsung Galaxy Watch (Wear OS 3/4/5+) built with **Tauri v2**, **React 18**, **TypeScript**, **Tailwind CSS**, and **Rust**.
 
@@ -12,7 +12,7 @@
 
 Managing apps, sideloading APKs, or safely disabling bloatware on a Wear OS smartwatch typically requires installing Android Platform Tools, finding the watch's dynamic IP and rotating Wireless Debugging port, and typing raw `adb` commands in a terminal.
 
-**WearBridge** replaces that entire command-line workflow with a native desktop app featuring zero-config mDNS discovery, a guided circular-watch onboarding wizard, drag-and-drop APK/split-bundle sideloading, live watch screen mirroring, and reversible system app management.
+**WearSuite** replaces that entire command-line workflow with a native desktop app featuring zero-config mDNS discovery, a guided circular-watch onboarding wizard, drag-and-drop APK/split-bundle sideloading, live watch screen mirroring, and reversible system app management.
 
 ---
 

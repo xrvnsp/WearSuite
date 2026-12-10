@@ -38,7 +38,7 @@ const STEP_SCREEN: Record<
       { label: '192.168.1.xx : port', highlight: true, badge: 'mDNS' },
       { label: 'Pair new device' },
     ],
-    caption: 'Watch is broadcasting on local Wi-Fi for WearBridge.',
+    caption: 'Watch is broadcasting on local Wi-Fi for WearSuite.',
   },
   4: {
     header: 'Pair with device',
@@ -51,7 +51,7 @@ const STEP_SCREEN: Record<
   5: {
     header: 'Connected',
     items: [
-      { label: 'WearBridge Session', highlight: true, badge: 'Active' },
+      { label: 'WearSuite Session', highlight: true, badge: 'Active' },
       { label: 'Ready for sideloading' },
     ],
     caption: 'Your Galaxy Watch is paired and ready.',

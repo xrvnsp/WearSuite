@@ -25,7 +25,7 @@ export function Sidebar({ activeSection, onSelect, isConnected, onOpenWizard }: 
             <Watch className="w-5 h-5" />
           </div>
           <div>
-            <h1 className="text-base font-semibold tracking-tight text-white">WearBridge</h1>
+            <h1 className="text-base font-semibold tracking-tight text-white">WearSuite</h1>
             <p className="text-[11px] text-slate-400">Galaxy Watch Companion</p>
           </div>
         </div>

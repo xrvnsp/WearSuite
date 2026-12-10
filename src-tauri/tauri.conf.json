@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "WearBridge",
+  "productName": "WearSuite",
   "version": "0.1.0",
-  "identifier": "com.wearbridge.companion",
+  "identifier": "com.wearsuite.companion",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "WearBridge",
+        "title": "WearSuite",
         "width": 1120,
         "height": 740,
         "minWidth": 900,

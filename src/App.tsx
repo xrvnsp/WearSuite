@@ -140,7 +140,7 @@ export default function App() {
         setDiagnostic({
           code: 'UNSUPPORTED_FILE',
           title: 'Unsupported package file',
-          summary: 'WearBridge installs .apk, .apkm, .xapk, and .apks files (or pushes media when connected).',
+          summary: 'WearSuite installs .apk, .apkm, .xapk, and .apks files (or pushes media when connected).',
           steps: ['Select or drop a valid Wear OS APK or split bundle file.'],
           technicalLog: `Rejected file: ${filePath}`,
         });

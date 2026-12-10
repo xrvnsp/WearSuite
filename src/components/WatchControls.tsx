@@ -104,7 +104,7 @@ export function WatchControls({
 
       const a = document.createElement('a');
       a.href = canvas.toDataURL('image/png');
-      a.download = `wearbridge-mockup-${Date.now()}.png`;
+      a.download = `wearsuite-mockup-${Date.now()}.png`;
       a.click();
     } catch {
       handleDownloadRaw();

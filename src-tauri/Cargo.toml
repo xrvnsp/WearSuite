@@ -1,12 +1,12 @@
 [package]
-name = "wearbridge"
+name = "wearsuite"
 version = "0.1.0"
 description = "Wi-Fi Companion for Galaxy Watch & Wear OS"
-authors = ["WearBridge"]
+authors = ["WearSuite"]
 edition = "2021"
 
 [lib]
-name = "wearbridge_lib"
+name = "wearsuite_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

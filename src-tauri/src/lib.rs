@@ -390,5 +390,5 @@ pub fn run() {
             get_pc_wifi_ssid,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running WearBridge");
+        .expect("error while running WearSuite");
 }

@@ -1,4 +1,4 @@
-name: Release WearBridge
+name: Release WearSuite
 
 on:
   push:
@@ -40,12 +40,12 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: v0.1.${{ github.run_number }}
-          releaseName: WearBridge v0.1.${{ github.run_number }}
+          releaseName: WearSuite v0.1.${{ github.run_number }}
           releaseBody: |
-            Automated Windows x64 release of **WearBridge** (commit `${{ github.sha }}`).
+            Automated Windows x64 release of **WearSuite** (commit `${{ github.sha }}`).
 
             ### Included
-            - `WearBridge_0.1.0_x64-setup.exe` (NSIS installer with bundled `adb.exe`)
-            - `WearBridge_0.1.0_x64_en-US.msi` (MSI installer with bundled `adb.exe`)
+            - `WearSuite_0.1.0_x64-setup.exe` (NSIS installer with bundled `adb.exe`)
+            - `WearSuite_0.1.0_x64_en-US.msi` (MSI installer with bundled `adb.exe`)
           releaseDraft: false
           prerelease: false

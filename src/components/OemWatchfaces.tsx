@@ -254,7 +254,7 @@ export function OemWatchfaces({
                 Click <strong>Download APK</strong> in your browser. As soon as the{' '}
                 <code className="text-slate-100">.apk</code> /{' '}
                 <code className="text-slate-100">.apkm</code> lands in your{' '}
-                <strong>Downloads</strong> folder, WearBridge will install it automatically.
+                <strong>Downloads</strong> folder, WearSuite will install it automatically.
               </p>
             </div>
           </div>

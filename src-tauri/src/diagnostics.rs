@@ -18,7 +18,7 @@ impl DiagnosticReport {
             return Self {
                 code: "ADB_MISSING".into(),
                 title: "ADB binary not found".into(),
-                summary: "WearBridge could not locate the bundled adb sidecar or a system adb executable.".into(),
+                summary: "WearSuite could not locate the bundled adb sidecar or a system adb executable.".into(),
                 steps: vec![
                     "Install Android Platform Tools and ensure `adb` is in your system PATH.".into(),
                     "Or place the platform-specific `adb` binary in `src-tauri/binaries/` before building.".into(),
@@ -34,7 +34,7 @@ impl DiagnosticReport {
                 summary: "Wear OS generates a fresh 6-digit code and port each time you open 'Pair new device'.".into(),
                 steps: vec![
                     "On your watch, close and reopen Developer options → Wireless debugging → Pair new device.".into(),
-                    "Confirm the new 6-digit code and port match what is entered in WearBridge.".into(),
+                    "Confirm the new 6-digit code and port match what is entered in WearSuite.".into(),
                     "Keep the pairing dialog open on the watch screen until pairing completes.".into(),
                 ],
                 technical_log: format!("[{action}]\n{raw_output}"),
