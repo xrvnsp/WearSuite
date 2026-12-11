@@ -48,6 +48,13 @@ let mockTarget = '192.168.1.42:37429';
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export const tauriApi = {
+  async checkOemUpdate(packageName: string): Promise<{ installed: string; latest: string; newer: boolean }> {
+    if (!isTauriRuntime()) {
+      throw new Error('Connect a watch in the desktop app to check versions.');
+    }
+    return invoke('check_oem_update', { packageName });
+  },
+
   async scanWatches(timeoutMs = 3500): Promise<DiscoveredWatch[]> {
     if (!isTauriRuntime()) {
       await delay(1100);

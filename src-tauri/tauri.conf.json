@@ -27,6 +27,13 @@
   },
   "bundle": {
     "active": true,
+    "publisher": "Built by SP",
+    "copyright": "Built by SP",
+    "windows": {
+      "nsis": {
+        "installerIcon": "icons/icon.ico"
+      }
+    },
     "targets": "all",
     "externalBin": [
       "binaries/adb"

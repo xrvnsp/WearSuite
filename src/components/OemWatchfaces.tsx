@@ -29,7 +29,7 @@ const OEM_WATCHFACES: OemWatchfaceItem[] = [
     packageName: 'com.samsung.android.watch.watchface.simpleultra',
     description: 'Clean high-contrast digital watch face from Galaxy Watch Ultra.',
     apkmirrorUrl:
-      'https://www.apkmirror.com/?post_type=app_release&searchtype=apk&s=com.samsung.android.watch.watchface.simpleultra',
+      'https://www.apkmirror.com/apk/samsung-electronics-co-ltd/simple-ultra-wear-os/',
   },
   {
     id: 'ultra-info-board',
@@ -38,7 +38,7 @@ const OEM_WATCHFACES: OemWatchfaceItem[] = [
     packageName: 'com.samsung.android.watch.watchface.ultrainfoboard',
     description: 'Data-dense dashboard with multi-complication slots for fitness and weather.',
     apkmirrorUrl:
-      'https://www.apkmirror.com/?post_type=app_release&searchtype=apk&s=com.samsung.android.watch.watchface.ultrainfoboard',
+      'https://www.apkmirror.com/apk/samsung-electronics-co-ltd/ultra-info-board-wear-os/',
   },
   {
     id: 'ultra-analog',
@@ -47,16 +47,16 @@ const OEM_WATCHFACES: OemWatchfaceItem[] = [
     packageName: 'com.samsung.android.watch.watchface.ultraanalog',
     description: 'Rugged analog dial with compass ring and night-mode red tint.',
     apkmirrorUrl:
-      'https://www.apkmirror.com/?post_type=app_release&searchtype=apk&s=com.samsung.android.watch.watchface.ultraanalog',
+      'https://www.apkmirror.com/apk/samsung-electronics-co-ltd/ultra-analog-wear-os/',
   },
   {
     id: 'info-board',
     name: 'Info Board',
     brand: 'Samsung',
-    packageName: 'com.samsung.android.watch.watchface.infoboard',
+    packageName: 'com.samsung.android.watch.watchface.infomodular',
     description: 'One UI Watch daily overview with battery, steps, and calendar.',
     apkmirrorUrl:
-      'https://www.apkmirror.com/?post_type=app_release&searchtype=apk&s=com.samsung.android.watch.watchface.infoboard',
+      'https://www.apkmirror.com/apk/samsung-electronics-co-ltd/info-board-wear-os/',
   },
   {
     id: 'spatial-number',
@@ -65,7 +65,7 @@ const OEM_WATCHFACES: OemWatchfaceItem[] = [
     packageName: 'com.samsung.android.watch.watchface.spatialnumber',
     description: 'Layered 3D typography digits that react to wrist movement.',
     apkmirrorUrl:
-      'https://www.apkmirror.com/?post_type=app_release&searchtype=apk&s=com.samsung.android.watch.watchface.spatialnumber',
+      'https://www.apkmirror.com/apk/samsung-electronics-co-ltd/spatial-number-wear-os/',
   },
   {
     id: 'stretched-time',
@@ -74,7 +74,7 @@ const OEM_WATCHFACES: OemWatchfaceItem[] = [
     packageName: 'com.samsung.android.watch.watchface.stretchedtime',
     description: 'Bold expressive vertical numerals with customizable accent colors.',
     apkmirrorUrl:
-      'https://www.apkmirror.com/?post_type=app_release&searchtype=apk&s=com.samsung.android.watch.watchface.stretchedtime',
+      'https://www.apkmirror.com/apk/samsung-electronics-co-ltd/stretched-time-wear-os/',
   },
   {
     id: 'heritage-classic',
@@ -83,7 +83,7 @@ const OEM_WATCHFACES: OemWatchfaceItem[] = [
     packageName: 'com.samsung.android.watch.watchface.heritageclassic',
     description: 'Traditional dress-watch chronograph with date and sub-dials.',
     apkmirrorUrl:
-      'https://www.apkmirror.com/?post_type=app_release&searchtype=apk&s=com.samsung.android.watch.watchface.heritageclassic',
+      'https://www.apkmirror.com/?post_type=app_release&searchtype=apk&s=Heritage+Classic+Wear+OS',
   },
   {
     id: 'minimal-analog',
@@ -92,7 +92,7 @@ const OEM_WATCHFACES: OemWatchfaceItem[] = [
     packageName: 'com.samsung.android.watch.watchface.minimalanalog',
     description: 'Clean AMOLED-friendly analog hands with subtle tick marks.',
     apkmirrorUrl:
-      'https://www.apkmirror.com/?post_type=app_release&searchtype=apk&s=com.samsung.android.watch.watchface.minimalanalog',
+      'https://www.apkmirror.com/?post_type=app_release&searchtype=apk&s=Minimal+Analog+Wear+OS',
   },
   {
     id: 'fitness-board',
@@ -101,7 +101,7 @@ const OEM_WATCHFACES: OemWatchfaceItem[] = [
     packageName: 'com.samsung.android.watch.watchface.fitnessboard',
     description: 'Activity rings, heart rate, and workout shortcut complications.',
     apkmirrorUrl:
-      'https://www.apkmirror.com/?post_type=app_release&searchtype=apk&s=com.samsung.android.watch.watchface.fitnessboard',
+      'https://www.apkmirror.com/?post_type=app_release&searchtype=apk&s=Fitness+Board+Wear+OS',
   },
   {
     id: 'perpetual',
@@ -110,16 +110,16 @@ const OEM_WATCHFACES: OemWatchfaceItem[] = [
     packageName: 'com.samsung.android.watch.watchface.perpetual',
     description: 'Perpetual calendar dial with moon phase and day-date subdials.',
     apkmirrorUrl:
-      'https://www.apkmirror.com/?post_type=app_release&searchtype=apk&s=com.samsung.android.watch.watchface.perpetual',
+      'https://www.apkmirror.com/?post_type=app_release&searchtype=apk&s=Perpetual+Wear+OS',
   },
   {
     id: 'pixel-watch-faces',
     name: 'Google Pixel Watch Faces (Concentric, Field, Index)',
     brand: 'Google',
-    packageName: 'com.google.android.wearable.watchface',
+    packageName: 'com.google.android.wearable.watchface.rwf',
     description: 'Official Google Pixel Watch suite including Concentric, Field, Index, and Adventure.',
     apkmirrorUrl:
-      'https://www.apkmirror.com/?post_type=app_release&searchtype=apk&s=Google+Watch+Faces',
+      'https://www.apkmirror.com/apk/google-inc/google-watch-faces-wear-os/',
   },
 ];
 
@@ -142,6 +142,9 @@ export function OemWatchfaces({
   const [search, setSearch] = useState('');
   const [waitingFace, setWaitingFace] = useState<OemWatchfaceItem | null>(null);
   const [watchStartedAt, setWatchStartedAt] = useState<number>(0);
+  const [checkingVersion, setCheckingVersion] = useState<string | null>(null);
+  const [versionMessages, setVersionMessages] = useState<Record<string, string>>({});
+  const [newerVersions, setNewerVersions] = useState<Record<string, boolean>>({});
 
   const installedSet = useMemo(
     () => new Set(installedApps.map((a) => a.packageName)),
@@ -191,6 +194,28 @@ export function OemWatchfaces({
     } catch (err) {
       setWaitingFace(null);
       onError(normalizeDiagnosticError(err, `Open APKMirror for ${face.name}`));
+    }
+  };
+
+  const handleCheckVersion = async (face: OemWatchfaceItem) => {
+    setCheckingVersion(face.id);
+    try {
+      const result = await tauriApi.checkOemUpdate(face.packageName);
+      setNewerVersions((versions) => ({ ...versions, [face.id]: result.newer }));
+      setVersionMessages((messages) => ({
+        ...messages,
+        [face.id]: result.newer
+          ? `Newer listing: ${result.latest} (installed: ${result.installed}). Check compatibility before installing.`
+          : `Installed: ${result.installed}. Listed: ${result.latest}. No newer version found.`,
+      }));
+    } catch (error) {
+      setNewerVersions((versions) => ({ ...versions, [face.id]: false }));
+      setVersionMessages((messages) => ({
+        ...messages,
+        [face.id]: typeof error === 'string' ? error : error instanceof Error ? error.message : 'Version check unavailable.',
+      }));
+    } finally {
+      setCheckingVersion(null);
     }
   };
 
@@ -292,8 +317,8 @@ export function OemWatchfaces({
               <div>
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-9 h-9 rounded-2xl bg-[#0381fe]/15 flex items-center justify-center shrink-0">
-                      <NotoEmoji code="2728" fallback="✨" size={20} />
+                    <div className="w-12 h-12 rounded-2xl bg-[#0381fe]/15 flex items-center justify-center shrink-0">
+                      <NotoEmoji code="2728" fallback="✨" size={28} />
                     </div>
                     <div className="min-w-0">
                       <h3 className="text-sm font-bold text-white truncate">{face.name}</h3>
@@ -315,6 +340,18 @@ export function OemWatchfaces({
                 <p className="text-[11px] font-mono text-slate-500 mt-2 truncate">
                   {face.packageName}
                 </p>
+                {versionMessages[face.id] && (
+                  <p role="status" className="text-xs text-slate-300 mt-2">{versionMessages[face.id]}</p>
+                )}
+                {isInstalled && (
+                  <button
+                    onClick={() => handleCheckVersion(face)}
+                    disabled={checkingVersion !== null}
+                    className="mt-2 text-xs font-medium text-[#62adff] hover:text-white disabled:opacity-50"
+                  >
+                    {checkingVersion === face.id ? 'Checking version…' : 'Check for updates'}
+                  </button>
+                )}
               </div>
 
               <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#252c3b]">
@@ -323,7 +360,7 @@ export function OemWatchfaces({
                   className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-400 hover:text-slate-200"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
-                  APKMirror Page
+                  {face.apkmirrorUrl.includes('?') ? 'Search APKMirror' : 'APKMirror Page'}
                 </button>
 
                 <button
@@ -333,7 +370,7 @@ export function OemWatchfaces({
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0381fe] hover:bg-[#1a8eff] text-xs font-semibold text-white transition-colors disabled:opacity-40"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  {isInstalled ? 'Reinstall' : 'Download & Install'}
+                  {isInstalled ? (newerVersions[face.id] ? 'Review Update' : 'Reinstall') : 'Download & Install'}
                 </button>
               </div>
             </div>

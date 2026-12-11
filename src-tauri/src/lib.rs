@@ -1,6 +1,7 @@
 mod adb;
 mod diagnostics;
 mod mdns;
+mod oem_updates;
 
 use adb::{
     AdbManager, ApkMetadata, RemovedSystemApp, SavedWatchProfile, WatchApp, WatchTelemetry,
@@ -61,6 +62,16 @@ async fn list_watch_apps(
     target: Option<String>,
 ) -> Result<Vec<WatchApp>, DiagnosticReport> {
     state.list_packages(target.as_deref()).await
+}
+
+#[tauri::command]
+async fn check_oem_update(
+    state: State<'_, AdbManager>,
+    package_name: String,
+) -> Result<oem_updates::OemVersion, String> {
+    let installed = state.get_package_version(&package_name, None).await
+        .map_err(|report| report.summary)?;
+    oem_updates::check_version(&package_name, &installed).await
 }
 
 #[tauri::command]
@@ -368,6 +379,7 @@ pub fn run() {
             disconnect_watch,
             get_watch_telemetry,
             list_watch_apps,
+            check_oem_update,
             inspect_apk_file,
             install_apk_file,
             uninstall_user_app,

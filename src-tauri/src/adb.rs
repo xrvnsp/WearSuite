@@ -362,6 +362,28 @@ impl AdbManager {
         Ok(apps)
     }
 
+    pub async fn get_package_version(
+        &self,
+        package_name: &str,
+        target: Option<&str>,
+    ) -> Result<String, DiagnosticReport> {
+        if package_name.is_empty()
+            || !package_name.chars().all(|character| character.is_ascii_alphanumeric() || character == '.' || character == '_')
+        {
+            return Err(DiagnosticReport::from_adb_error("Read package version", "Invalid package name"));
+        }
+        let output = self.run_for_target(
+            "Read package version",
+            target,
+            &["shell", "dumpsys", "package", package_name],
+        ).await?;
+        output.lines()
+            .find_map(|line| line.trim().strip_prefix("versionName=").map(str::trim))
+            .filter(|version| !version.is_empty())
+            .map(str::to_string)
+            .ok_or_else(|| DiagnosticReport::from_adb_error("Read package version", "The watch did not report a version for this package."))
+    }
+
     pub fn inspect_apk(file_path: &str) -> Result<ApkMetadata, DiagnosticReport> {
         let path = Path::new(file_path);
         if !path.exists() {
