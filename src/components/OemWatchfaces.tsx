@@ -95,13 +95,13 @@ const OEM_WATCHFACES: OemWatchfaceItem[] = [
       'https://www.apkmirror.com/?post_type=app_release&searchtype=apk&s=Minimal+Analog+Wear+OS',
   },
   {
-    id: 'fitness-board',
-    name: 'Fitness Board',
+    id: 'fitness-centric',
+    name: 'Fitness centric',
     brand: 'Samsung',
-    packageName: 'com.samsung.android.watch.watchface.fitnessboard',
-    description: 'Activity rings, heart rate, and workout shortcut complications.',
+    packageName: 'com.samsung.android.watch.watchface.fitnesscentric',
+    description: 'Samsung fitness-focused watch face. Availability and compatibility vary by watch.',
     apkmirrorUrl:
-      'https://www.apkmirror.com/?post_type=app_release&searchtype=apk&s=Fitness+Board+Wear+OS',
+      'https://www.apkmirror.com/apk/samsung-electronics-co-ltd/fitness-centric-wear-os/',
   },
   {
     id: 'perpetual',

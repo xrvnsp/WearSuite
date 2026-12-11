@@ -27,7 +27,7 @@
 
 - **Zero-Config Wi-Fi Discovery (`mdns-sd`):** Automatically discovers `_adb-tls-pairing._tcp.local.` and `_adb-tls-connect._tcp.local.` broadcasts, displays your PC's active Wi-Fi SSID, and includes a manual `IP:Port` fallback.
 - **Guided 5-Step Onboarding Wizard:** Interactive Galaxy Watch bezel mockup highlights exact menu items to tap, with a 6-box auto-advancing pairing code input and **Auto-Reconnect** for saved watch profiles.
-- **Live Watch Screen Sync:** Streams your watch's screen directly over Wi-Fi (`adb exec-out screencap -p`) into the Dashboard watch mockup without leaving temporary files on the watch.
+- **Watch Screen Sync:** Wakes the watch and captures its screen once when connected, without leaving temporary files on the watch. Manual refresh is available; automatic refresh is off by default and can be enabled from the Dashboard.
 - **Global Drag-and-Drop Sideloading:** Drop `.apk`, `.apkm`, `.xapk`, or `.apks` anywhere on the window. Parses binary `AndroidManifest.xml` (AXML) metadata and installs split bundles atomically via `adb install-multiple -r`.
 - **OEM Watchfaces Tab:** Curated catalog of official Samsung Galaxy Watch & Google Pixel Watch faces with an embedded APKMirror window and automatic `Downloads` watcher.
 - **Categorized App Manager & Safe Debloating:** Separate tabs for *User Apps*, *Sideloaded*, and *System Apps*, batch uninstall, 1-click safe debloat presets (`pm uninstall -k --user 0`), and a *Removed System Apps* 1-click restore drawer (`cmd package install-existing`).

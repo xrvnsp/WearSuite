@@ -44,27 +44,34 @@ export default function App() {
   const [apkMetadata, setApkMetadata] = useState<ApkMetadata | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [liveScreenUrl, setLiveScreenUrl] = useState<string | null>(null);
-  const [autoSyncScreen, setAutoSyncScreen] = useState(true);
+  const [autoSyncScreen, setAutoSyncScreen] = useState(false);
   const [syncingScreen, setSyncingScreen] = useState(false);
 
-  const syncWatchScreen = useCallback(async (target?: string) => {
+  const syncWatchScreen = useCallback(async (target?: string, wake = false) => {
     setSyncingScreen(true);
     try {
+      if (wake) {
+        await tauriApi.sendKeyevent(224, target);
+        await new Promise((resolve) => setTimeout(resolve, 600));
+      }
       const dataUrl = await tauriApi.captureScreenshot(target);
       setLiveScreenUrl(dataUrl);
-    } catch {
-      // Keep existing screen or fallback gracefully if watch screen is asleep
+    } catch (err) {
+      if (wake) setDiagnostic(normalizeDiagnosticError(err, 'Capture watch screen'));
     } finally {
       setSyncingScreen(false);
     }
   }, []);
 
-  const loadWatchData = useCallback(async (target?: string) => {
+  const loadWatchData = useCallback(async (target?: string, initialCapture = false) => {
     try {
       const info = await tauriApi.getTelemetry(target);
       setTelemetry(info);
       setShowWizard(false);
-      syncWatchScreen(target ?? info.target);
+      if (initialCapture) {
+        setLiveScreenUrl(null);
+        await syncWatchScreen(target ?? info.target, true);
+      }
       if (info.target.includes(':')) {
         const [ip, portStr] = info.target.split(':');
         const port = Number(portStr);
@@ -87,7 +94,7 @@ export default function App() {
     } finally {
       setAppsLoading(false);
     }
-  }, []);
+  }, [syncWatchScreen]);
 
   // Auto-reconnect on launch for previously paired watches
   useEffect(() => {
@@ -104,7 +111,7 @@ export default function App() {
         );
         if (match) {
           await tauriApi.connectWatch(match.ip, match.port);
-          if (!cancelled) await loadWatchData(`${match.ip}:${match.port}`);
+          if (!cancelled) await loadWatchData(`${match.ip}:${match.port}`, true);
         }
       } catch {
         // Silent fallback to onboarding wizard
@@ -252,11 +259,11 @@ export default function App() {
       if (connectCandidate) {
         const target = `${connectCandidate.ip}:${connectCandidate.port}`;
         await tauriApi.connectWatch(connectCandidate.ip, connectCandidate.port);
-        await loadWatchData(target);
+        await loadWatchData(target, true);
       } else if (telemetry?.target) {
         const [ip, portStr] = telemetry.target.split(':');
         await tauriApi.connectWatch(ip, Number(portStr));
-        await loadWatchData(telemetry.target);
+        await loadWatchData(telemetry.target, true);
       } else {
         setShowWizard(true);
       }
@@ -307,10 +314,6 @@ export default function App() {
         activeSection={activeSection}
         onSelect={setActiveSection}
         isConnected={Boolean(telemetry?.connected)}
-        onOpenWizard={() => {
-          setActiveSection('dashboard');
-          setShowWizard(true);
-        }}
       />
 
       <div className="flex-1 flex flex-col min-w-0">
@@ -354,7 +357,7 @@ export default function App() {
               <>
                 {showWizard || !telemetry?.connected ? (
                   <OnboardingWizard
-                    onConnected={(target) => loadWatchData(target)}
+                    onConnected={(target) => loadWatchData(target, true)}
                     onError={(report) => setDiagnostic(report)}
                   />
                 ) : (
@@ -404,7 +407,7 @@ export default function App() {
                           </p>
                           <div className="mt-3 flex flex-wrap items-center gap-2">
                             <button
-                              onClick={() => syncWatchScreen(telemetry.target)}
+                              onClick={() => syncWatchScreen(telemetry.target, true)}
                               disabled={syncingScreen}
                               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1c222e] hover:bg-[#252c3b] text-[11px] font-medium text-slate-200 disabled:opacity-50"
                             >

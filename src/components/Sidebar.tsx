@@ -1,11 +1,11 @@
-import { LayoutDashboard, Package, UploadCloud, Sliders, Sparkles, Watch, Wifi } from 'lucide-react';
+import { LayoutDashboard, Package, UploadCloud, Sliders, Sparkles, Wifi } from 'lucide-react';
 import type { NavSection } from '../types';
+import appIcon from '../../src-tauri/icons/icon.png';
 
 interface SidebarProps {
   activeSection: NavSection;
   onSelect: (section: NavSection) => void;
   isConnected: boolean;
-  onOpenWizard: () => void;
 }
 
 const NAV_ITEMS: { id: NavSection; label: string; icon: typeof LayoutDashboard }[] = [
@@ -16,14 +16,12 @@ const NAV_ITEMS: { id: NavSection; label: string; icon: typeof LayoutDashboard }
   { id: 'controls', label: 'Watch Controls', icon: Sliders },
 ];
 
-export function Sidebar({ activeSection, onSelect, isConnected, onOpenWizard }: SidebarProps) {
+export function Sidebar({ activeSection, onSelect, isConnected }: SidebarProps) {
   return (
     <aside className="w-60 shrink-0 border-r border-[#252c3b] bg-[#0e1118] flex flex-col justify-between p-4 select-none">
       <div>
         <div className="flex items-center gap-3 px-2 py-3 mb-6">
-          <div className="w-10 h-10 rounded-2xl bg-[#0381fe]/15 border border-[#0381fe]/30 flex items-center justify-center text-[#0381fe]">
-            <Watch className="w-5 h-5" />
-          </div>
+          <img src={appIcon} alt="" className="w-12 h-12 object-contain shrink-0" />
           <div>
             <h1 className="text-base font-semibold tracking-tight text-white">WearSuite</h1>
             <p className="text-[11px] text-slate-400">Galaxy Watch Companion</p>
@@ -57,17 +55,11 @@ export function Sidebar({ activeSection, onSelect, isConnected, onOpenWizard }: 
           <Wifi className={`w-3.5 h-3.5 ${isConnected ? 'text-emerald-400' : 'text-slate-400'}`} />
           <span>{isConnected ? 'Wi-Fi ADB Active' : 'No Watch Linked'}</span>
         </div>
-        <p className="text-[11px] text-slate-400 leading-relaxed mb-3">
+        <p className="text-[11px] text-slate-400 leading-relaxed">
           {isConnected
             ? 'Drop any .apk or .apkm anywhere to sideload.'
             : 'Pair your watch wirelessly without typing ADB commands.'}
         </p>
-        <button
-          onClick={onOpenWizard}
-          className="w-full py-2 px-3 rounded-xl bg-[#1c222e] hover:bg-[#252c3b] text-xs font-medium text-slate-200 transition-colors"
-        >
-          {isConnected ? 'Pair Another Watch' : 'Start Pairing Wizard'}
-        </button>
       </div>
     </aside>
   );

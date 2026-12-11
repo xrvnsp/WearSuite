@@ -18,6 +18,7 @@ pub async fn check_version(package_name: &str, installed: &str) -> Result<OemVer
         "com.samsung.android.watch.watchface.infomodular" => "https://www.apkmirror.com/apk/samsung-electronics-co-ltd/info-board-wear-os/",
         "com.samsung.android.watch.watchface.spatialnumber" => "https://www.apkmirror.com/apk/samsung-electronics-co-ltd/spatial-number-wear-os/",
         "com.samsung.android.watch.watchface.stretchedtime" => "https://www.apkmirror.com/apk/samsung-electronics-co-ltd/stretched-time-wear-os/",
+        "com.samsung.android.watch.watchface.fitnesscentric" => "https://www.apkmirror.com/apk/samsung-electronics-co-ltd/fitness-centric-wear-os/",
         "com.google.android.wearable.watchface.rwf" => "https://www.apkmirror.com/apk/google-inc/google-watch-faces-wear-os/",
         _ => return Err("No verified version source is available for this watch face.".into()),
     };
