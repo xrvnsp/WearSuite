@@ -512,6 +512,7 @@ export default function App() {
             {activeSection === 'watchfaces' && (
               <OemWatchfaces
                 key={telemetry?.target ?? 'disconnected'}
+                target={telemetry?.target}
                 installedApps={apps}
                 isConnected={Boolean(telemetry?.connected)}
                 onSelectFileForInstall={handleFileCandidate}

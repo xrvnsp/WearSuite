@@ -339,4 +339,17 @@ export const tauriApi = {
     }
     return invoke<string | null>('get_pc_wifi_ssid');
   },
+
+  async getInstalledVersions(
+    packages: string[],
+    target?: string
+  ): Promise<Record<string, string>> {
+    if (!isTauriRuntime()) {
+      await delay(250);
+      return {
+        'com.samsung.android.watch.watchface.simpleultra': '1.0.01.4045',
+      };
+    }
+    return invoke<Record<string, string>>('get_installed_versions', { packages, target });
+  },
 };

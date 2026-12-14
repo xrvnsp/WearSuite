@@ -250,6 +250,17 @@ async fn save_watch_profile(profile: SavedWatchProfile) -> Result<(), Diagnostic
 }
 
 #[tauri::command]
+async fn get_installed_versions(
+    state: State<'_, AdbManager>,
+    packages: Vec<String>,
+    target: Option<String>,
+) -> Result<std::collections::HashMap<String, String>, DiagnosticReport> {
+    state
+        .get_installed_versions(&packages, target.as_deref())
+        .await
+}
+
+#[tauri::command]
 async fn get_pc_wifi_ssid() -> Result<Option<String>, DiagnosticReport> {
     #[cfg(target_os = "windows")]
     {
@@ -399,6 +410,7 @@ pub fn run() {
             push_file_to_watch,
             get_saved_watches,
             save_watch_profile,
+            get_installed_versions,
             get_pc_wifi_ssid,
         ])
         .run(tauri::generate_context!())

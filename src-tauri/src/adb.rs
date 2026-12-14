@@ -770,6 +770,36 @@ impl AdbManager {
             DiagnosticReport::from_adb_error("Save watch profile", &format!("IO error: {e}"))
         })
     }
+
+    pub async fn get_installed_versions(
+        &self,
+        packages: &[String],
+        target: Option<&str>,
+    ) -> Result<std::collections::HashMap<String, String>, DiagnosticReport> {
+        let mut versions = std::collections::HashMap::new();
+        for pkg in packages {
+            if let Ok(dump) = self
+                .run_for_target(
+                    "Read package version",
+                    target,
+                    &["shell", "dumpsys", "package", pkg],
+                )
+                .await
+            {
+                for line in dump.lines() {
+                    let trimmed = line.trim();
+                    if let Some(val) = trimmed.strip_prefix("versionName=") {
+                        let clean = val.trim().to_string();
+                        if !clean.is_empty() {
+                            versions.insert(pkg.clone(), clean);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(versions)
+    }
 }
 
 fn parse_battery(dump: &str) -> (u8, bool) {
