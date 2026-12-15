@@ -370,17 +370,19 @@ export function OnboardingWizard({ onConnected, onError }: OnboardingWizardProps
                 {watches.map((w) => (
                   <div
                     key={w.id}
-                    className="flex items-center justify-between p-4 rounded-2xl bg-[#0e1118] border border-[#252c3b] hover:border-[#0381fe]/60 transition-colors"
+                    className="flex items-center justify-between gap-3 p-4 rounded-2xl bg-[#0e1118] border border-[#252c3b] hover:border-[#0381fe]/60 transition-colors"
                   >
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-2xl bg-[#0381fe]/15 text-[#0381fe] flex items-center justify-center">
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <div className="w-10 h-10 rounded-2xl bg-[#0381fe]/15 text-[#0381fe] flex items-center justify-center shrink-0">
                         <Watch className="w-5 h-5" />
                       </div>
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-semibold text-white">{w.name}</span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-semibold text-white truncate max-w-[180px]" title={w.name}>
+                            {w.name}
+                          </span>
                           <span
-                            className={`text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full ${
+                            className={`text-[10px] font-semibold uppercase px-2.5 py-0.5 rounded-full whitespace-nowrap shrink-0 ${
                               w.serviceType === 'pairing'
                                 ? 'bg-[#0381fe]/20 text-[#0381fe]'
                                 : 'bg-emerald-500/20 text-emerald-400'
@@ -389,7 +391,7 @@ export function OnboardingWizard({ onConnected, onError }: OnboardingWizardProps
                             {w.serviceType === 'pairing' ? 'Needs Pairing' : 'Ready to Connect'}
                           </span>
                         </div>
-                        <p className="text-xs font-mono text-slate-400 mt-0.5">
+                        <p className="text-xs font-mono text-slate-400 mt-0.5 truncate">
                           {w.ip}:{w.port}
                         </p>
                       </div>
@@ -402,7 +404,7 @@ export function OnboardingWizard({ onConnected, onError }: OnboardingWizardProps
                           setManualMode(false);
                           setStep(4);
                         }}
-                        className="px-4 py-2 rounded-xl bg-[#0381fe] hover:bg-[#1a8eff] text-xs font-semibold text-white"
+                        className="px-4 py-2 rounded-xl bg-[#0381fe] hover:bg-[#1a8eff] text-xs font-semibold text-white whitespace-nowrap shrink-0"
                       >
                         Enter 6-Digit Code
                       </button>
@@ -410,7 +412,7 @@ export function OnboardingWizard({ onConnected, onError }: OnboardingWizardProps
                       <button
                         onClick={() => handleDirectConnect(w)}
                         disabled={pairingBusy}
-                        className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-xs font-semibold text-slate-950 disabled:opacity-50"
+                        className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-xs font-semibold text-slate-950 whitespace-nowrap shrink-0 disabled:opacity-50"
                       >
                         {pairingBusy ? 'Connecting...' : 'Connect'}
                       </button>
