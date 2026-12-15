@@ -830,14 +830,25 @@ impl AdbManager {
             _ => self.active_target.lock().await.clone(),
         };
 
-        let remote_path = "/sdcard/wearsuite_rec.mp4".to_string();
+        // Wake watch display so screenrecord has active frames
+        let _ = self
+            .run_for_target(
+                "Wake watch screen",
+                resolved.as_deref(),
+                &["shell", "input", "keyevent", "224"],
+            )
+            .await;
+
+        let remote_path = "/data/local/tmp/wearsuite_rec.mp4".to_string();
         let adb_bin = Self::resolve_adb_binary();
         let mut cmd = Command::new(&adb_bin);
         if let Some(ref t) = resolved {
-            cmd.args(["-s", t, "shell", "screenrecord", "--time-limit", "180", &remote_path]);
+            cmd.args(["-s", t, "shell", "screenrecord", &remote_path]);
         } else {
-            cmd.args(["shell", "screenrecord", "--time-limit", "180", &remote_path]);
+            cmd.args(["shell", "screenrecord", &remote_path]);
         }
+        cmd.stdout(std::process::Stdio::piped());
+        cmd.stderr(std::process::Stdio::piped());
 
         #[cfg(target_os = "windows")]
         {
@@ -845,9 +856,25 @@ impl AdbManager {
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
 
-        let child = cmd.spawn().map_err(|e| {
+        let mut child = cmd.spawn().map_err(|e| {
             DiagnosticReport::from_adb_error("Start recording", &format!("adb_not_found: {e}"))
         })?;
+
+        tokio::time::sleep(std::time::Duration::from_millis(450)).await;
+        if let Ok(Some(status)) = child.try_wait() {
+            let out = child.wait_with_output().await.ok();
+            let err_txt = out
+                .map(|o| {
+                    let s = String::from_utf8_lossy(&o.stderr).trim().to_string();
+                    let so = String::from_utf8_lossy(&o.stdout).trim().to_string();
+                    if s.is_empty() { so } else { s }
+                })
+                .unwrap_or_default();
+            return Err(DiagnosticReport::from_adb_error(
+                "Start recording",
+                &format!("screenrecord exited early ({status}): {err_txt}"),
+            ));
+        }
 
         *rec_guard = Some(RecordingSession {
             child,
@@ -874,12 +901,12 @@ impl AdbManager {
             .run_for_target(
                 "Finalize recording",
                 target_ref,
-                &["shell", "pkill -2 screenrecord || kill -2 $(pidof screenrecord)"],
+                &["shell", "sh", "-c", "kill -INT $(pidof screenrecord) 2>/dev/null || pkill -2 screenrecord 2>/dev/null"],
             )
             .await;
 
         let _ = tokio::time::timeout(
-            std::time::Duration::from_millis(2500),
+            std::time::Duration::from_millis(3000),
             session.child.wait(),
         )
         .await;

@@ -264,7 +264,7 @@ export function WatchControls({
               {isRecording && (
                 <span className="inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-rose-500/20 text-rose-400">
                   <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping" />
-                  REC {formatDuration(recordingSeconds)} / 03:00
+                  REC {formatDuration(recordingSeconds)}
                 </span>
               )}
             </div>
