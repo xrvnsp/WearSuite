@@ -816,7 +816,7 @@ impl AdbManager {
         Ok(versions)
     }
 
-    pub async fn start_recording(&self, target: Option<&str>) -> Result<(), DiagnosticReport> {
+    pub async fn start_recording(&self, target: Option<&str>) -> Result<bool, DiagnosticReport> {
         let mut rec_guard = self.recording.lock().await;
         if rec_guard.is_some() {
             return Err(DiagnosticReport::from_adb_error(
@@ -830,7 +830,7 @@ impl AdbManager {
             _ => self.active_target.lock().await.clone(),
         };
 
-        // Wake watch display so screenrecord has active frames
+        // Wake watch display so screenrecord / screencap has active frames
         let _ = self
             .run_for_target(
                 "Wake watch screen",
@@ -843,9 +843,9 @@ impl AdbManager {
         let adb_bin = Self::resolve_adb_binary();
         let mut cmd = Command::new(&adb_bin);
         if let Some(ref t) = resolved {
-            cmd.args(["-s", t, "shell", "screenrecord", &remote_path]);
+            cmd.args(["-s", t, "shell", "screenrecord", "--bit-rate", "4000000", &remote_path]);
         } else {
-            cmd.args(["shell", "screenrecord", &remote_path]);
+            cmd.args(["shell", "screenrecord", "--bit-rate", "4000000", &remote_path]);
         }
         cmd.stdout(std::process::Stdio::piped());
         cmd.stderr(std::process::Stdio::piped());
@@ -860,20 +860,18 @@ impl AdbManager {
             DiagnosticReport::from_adb_error("Start recording", &format!("adb_not_found: {e}"))
         })?;
 
-        tokio::time::sleep(std::time::Duration::from_millis(450)).await;
-        if let Ok(Some(status)) = child.try_wait() {
-            let out = child.wait_with_output().await.ok();
-            let err_txt = out
-                .map(|o| {
-                    let s = String::from_utf8_lossy(&o.stderr).trim().to_string();
-                    let so = String::from_utf8_lossy(&o.stdout).trim().to_string();
-                    if s.is_empty() { so } else { s }
-                })
-                .unwrap_or_default();
-            return Err(DiagnosticReport::from_adb_error(
-                "Start recording",
-                &format!("screenrecord exited early ({status}): {err_txt}"),
-            ));
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        if let Ok(Some(_status)) = child.try_wait() {
+            // Many Galaxy Watch models return Encoder failed (err=-38) on screenrecord;
+            // signal frontend to use universal screencap frame-stream recording instead.
+            let _ = self
+                .run_for_target(
+                    "Cleanup watch recording",
+                    resolved.as_deref(),
+                    &["shell", "rm", "-f", &remote_path],
+                )
+                .await;
+            return Ok(false);
         }
 
         *rec_guard = Some(RecordingSession {
@@ -881,7 +879,27 @@ impl AdbManager {
             target: resolved,
             remote_path,
         });
-        Ok(())
+        Ok(true)
+    }
+
+    pub fn save_recording_bytes(data: Vec<u8>, ext: &str) -> Result<RecordingResult, DiagnosticReport> {
+        let out_dir = dirs::video_dir()
+            .or_else(dirs::download_dir)
+            .unwrap_or_else(std::env::temp_dir);
+        let _ = fs::create_dir_all(&out_dir);
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let clean_ext = if ext.eq_ignore_ascii_case("mp4") { "mp4" } else { "webm" };
+        let local_path = out_dir.join(format!("wearsuite-recording-{ts}.{clean_ext}"));
+        fs::write(&local_path, &data).map_err(|e| {
+            DiagnosticReport::from_adb_error("Save recording", &format!("File write error: {e}"))
+        })?;
+        Ok(RecordingResult {
+            local_path: local_path.to_string_lossy().to_string(),
+            file_size_bytes: data.len() as u64,
+        })
     }
 
     pub async fn stop_recording(&self) -> Result<RecordingResult, DiagnosticReport> {

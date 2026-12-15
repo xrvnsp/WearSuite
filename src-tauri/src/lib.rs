@@ -264,7 +264,7 @@ async fn get_installed_versions(
 async fn start_watch_recording(
     state: State<'_, AdbManager>,
     target: Option<String>,
-) -> Result<(), DiagnosticReport> {
+) -> Result<bool, DiagnosticReport> {
     state.start_recording(target.as_deref()).await
 }
 
@@ -273,6 +273,14 @@ async fn stop_watch_recording(
     state: State<'_, AdbManager>,
 ) -> Result<RecordingResult, DiagnosticReport> {
     state.stop_recording().await
+}
+
+#[tauri::command]
+async fn save_recording_file(
+    data: Vec<u8>,
+    ext: String,
+) -> Result<RecordingResult, DiagnosticReport> {
+    AdbManager::save_recording_bytes(data, &ext)
 }
 
 #[tauri::command]
@@ -428,6 +436,7 @@ pub fn run() {
             get_installed_versions,
             start_watch_recording,
             stop_watch_recording,
+            save_recording_file,
             get_pc_wifi_ssid,
         ])
         .run(tauri::generate_context!())

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Camera,
   Circle,
@@ -42,6 +42,11 @@ export function WatchControls({
   const [recordingBusy, setRecordingBusy] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [lastRecording, setLastRecording] = useState<RecordingResult | null>(null);
+
+  const recordingModeRef = useRef<'native' | 'fallback'>('native');
+  const fallbackActiveRef = useRef(false);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordedChunksRef = useRef<Blob[]>([]);
 
   useEffect(() => {
     if (!isRecording) return;
@@ -152,20 +157,91 @@ export function WatchControls({
     }
   };
 
+  const startFallbackRecorder = async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 450;
+    canvas.height = 450;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D context unavailable');
+
+    const stream = canvas.captureStream(10);
+    const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
+      ? 'video/webm;codecs=vp9'
+      : 'video/webm';
+    const recorder = new MediaRecorder(stream, { mimeType });
+    recordedChunksRef.current = [];
+    recorder.ondataavailable = (e) => {
+      if (e.data.size > 0) recordedChunksRef.current.push(e.data);
+    };
+    recorder.start(250);
+    mediaRecorderRef.current = recorder;
+    fallbackActiveRef.current = true;
+
+    // Continuous frame capture loop via adb exec-out screencap -p
+    (async () => {
+      while (fallbackActiveRef.current) {
+        try {
+          const dataUrl = await tauriApi.captureScreenshot(target);
+          if (!fallbackActiveRef.current) break;
+          await new Promise<void>((resolve) => {
+            const img = new Image();
+            img.onload = () => {
+              ctx.drawImage(img, 0, 0, 450, 450);
+              resolve();
+            };
+            img.onerror = () => resolve();
+            img.src = dataUrl;
+          });
+        } catch {
+          await new Promise((r) => setTimeout(r, 250));
+        }
+      }
+    })();
+  };
+
+  const stopFallbackRecorder = async (): Promise<RecordingResult> => {
+    fallbackActiveRef.current = false;
+    const recorder = mediaRecorderRef.current;
+    mediaRecorderRef.current = null;
+    if (!recorder) {
+      throw new Error('No active fallback recorder');
+    }
+
+    await new Promise<void>((resolve) => {
+      recorder.onstop = () => resolve();
+      recorder.stop();
+    });
+
+    const blob = new Blob(recordedChunksRef.current, { type: 'video/webm' });
+    recordedChunksRef.current = [];
+    const buffer = await blob.arrayBuffer();
+    return tauriApi.saveRecordingFile(new Uint8Array(buffer), 'webm');
+  };
+
   const handleToggleRecording = async () => {
     setRecordingBusy(true);
     try {
       if (!isRecording) {
         setLastRecording(null);
         setRecordingSeconds(0);
-        await tauriApi.startRecording(target);
+        const nativeOk = await tauriApi.startRecording(target);
+        if (nativeOk) {
+          recordingModeRef.current = 'native';
+        } else {
+          recordingModeRef.current = 'fallback';
+          await startFallbackRecorder();
+        }
         setIsRecording(true);
       } else {
-        const res = await tauriApi.stopRecording();
+        const res =
+          recordingModeRef.current === 'native'
+            ? await tauriApi.stopRecording()
+            : await stopFallbackRecorder();
         setIsRecording(false);
         setLastRecording(res);
       }
     } catch (err) {
+      fallbackActiveRef.current = false;
       setIsRecording(false);
       onError(normalizeDiagnosticError(err, isRecording ? 'Stop recording' : 'Start recording'));
     } finally {
@@ -269,7 +345,7 @@ export function WatchControls({
               )}
             </div>
             <p className="text-xs text-slate-400 mt-1 max-w-xl">
-              Records your watch screen as MP4 (<code className="text-slate-300">screenrecord</code>), pulls it straight to your PC Videos folder, and cleans up the temporary file from the watch.
+              Records your watch screen with no time limit, saves the video straight to your PC Videos folder, and leaves zero temporary files on the watch.
             </p>
             {lastRecording && (
               <p className="text-xs text-emerald-400 mt-2 font-mono break-all">
@@ -292,7 +368,7 @@ export function WatchControls({
           {isRecording ? (
             <>
               <Square className="w-3.5 h-3.5 fill-current" />
-              {recordingBusy ? 'Saving MP4...' : 'Stop & Save MP4'}
+              {recordingBusy ? 'Saving...' : 'Stop & Save'}
             </>
           ) : (
             <>

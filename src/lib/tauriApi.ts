@@ -354,12 +354,12 @@ export const tauriApi = {
     return invoke<Record<string, string>>('get_installed_versions', { packages, target });
   },
 
-  async startRecording(target?: string): Promise<void> {
+  async startRecording(target?: string): Promise<boolean> {
     if (!isTauriRuntime()) {
       await delay(250);
-      return;
+      return false;
     }
-    return invoke<void>('start_watch_recording', { target });
+    return invoke<boolean>('start_watch_recording', { target });
   },
 
   async stopRecording(): Promise<RecordingResult> {
@@ -371,5 +371,18 @@ export const tauriApi = {
       };
     }
     return invoke<RecordingResult>('stop_watch_recording');
+  },
+
+  async saveRecordingFile(data: Uint8Array, ext = 'webm'): Promise<RecordingResult> {
+    if (!isTauriRuntime()) {
+      return {
+        localPath: `C:\\Users\\skill\\Videos\\wearsuite-recording-mock.${ext}`,
+        fileSizeBytes: data.length,
+      };
+    }
+    return invoke<RecordingResult>('save_recording_file', {
+      data: Array.from(data),
+      ext,
+    });
   },
 };
