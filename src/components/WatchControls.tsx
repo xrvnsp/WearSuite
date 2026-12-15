@@ -168,41 +168,52 @@ export function WatchControls({
     const canvas = document.createElement('canvas');
     canvas.width = 450;
     canvas.height = 450;
+    canvas.style.position = 'fixed';
+    canvas.style.left = '-9999px';
+    canvas.style.top = '-9999px';
+    canvas.style.pointerEvents = 'none';
+    document.body.appendChild(canvas);
+
     const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Canvas 2D context unavailable');
-
-    // Paint initial frame and grab first live frame before starting MediaRecorder
-    ctx.fillStyle = '#080a0f';
-    ctx.fillRect(0, 0, 450, 450);
-
-    const loadFrame = async () => {
-      const dataUrl = await tauriApi.captureScreenshot(target);
-      setScreenshotUrl(dataUrl);
-      await new Promise<void>((resolve) => {
-        const img = new Image();
-        img.onload = () => {
-          latestImgRef.current = img;
-          ctx.drawImage(img, 0, 0, 450, 450);
-          resolve();
-        };
-        img.onerror = () => resolve();
-        img.src = dataUrl;
-      });
-    };
-
-    try {
-      await loadFrame();
-    } catch {
-      // keep initial dark frame if first grab fails
+    if (!ctx) {
+      canvas.remove();
+      throw new Error('Canvas 2D context unavailable');
     }
 
-    const stream = canvas.captureStream(10);
+    const loadImg = (src: string) =>
+      new Promise<HTMLImageElement>((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = reject;
+        img.src = src;
+      });
+
+    // Grab first real frame to lock the exact device aspect ratio (Watch 1:1 or Ultrawide)
+    try {
+      const firstUrl = await tauriApi.captureScreenshot(target);
+      setScreenshotUrl(firstUrl);
+      const firstImg = await loadImg(firstUrl);
+      const maxDim = 1280;
+      const scale = Math.min(1, maxDim / Math.max(firstImg.naturalWidth, firstImg.naturalHeight));
+      canvas.width = Math.max(2, Math.round((firstImg.naturalWidth * scale) / 2) * 2);
+      canvas.height = Math.max(2, Math.round((firstImg.naturalHeight * scale) / 2) * 2);
+      latestImgRef.current = firstImg;
+      ctx.drawImage(firstImg, 0, 0, canvas.width, canvas.height);
+    } catch {
+      ctx.fillStyle = '#080a0f';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
+
+    const stream = canvas.captureStream(0);
+    const videoTrack = stream.getVideoTracks()[0] as MediaStreamTrack & {
+      requestFrame?: () => void;
+    };
     const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp8')
       ? 'video/webm;codecs=vp8'
       : 'video/webm';
     const recorder = new MediaRecorder(stream, {
       mimeType,
-      videoBitsPerSecond: 1_500_000,
+      videoBitsPerSecond: 2_500_000,
     });
     recordedChunksRef.current = [];
     recorder.ondataavailable = (e) => {
@@ -212,23 +223,32 @@ export function WatchControls({
     mediaRecorderRef.current = recorder;
     fallbackActiveRef.current = true;
 
-    // Keep a steady 10fps draw ticker so MediaRecorder always encodes continuous frames
-    drawTickerRef.current = window.setInterval(() => {
+    const pushFrame = () => {
       if (latestImgRef.current) {
-        ctx.drawImage(latestImgRef.current, 0, 0, 450, 450);
+        ctx.drawImage(latestImgRef.current, 0, 0, canvas.width, canvas.height);
       }
-    }, 100);
+      videoTrack?.requestFrame?.();
+    };
 
-    // Capture fresh frames with a 100ms yield so Virtual Buttons (keyevent/swipe) stay responsive
+    pushFrame();
+    drawTickerRef.current = window.setInterval(pushFrame, 100);
+
+    // Continuous screencap loop with 80ms yield so Virtual Buttons stay responsive
     (async () => {
       while (fallbackActiveRef.current) {
         try {
-          await loadFrame();
+          const dataUrl = await tauriApi.captureScreenshot(target);
+          if (!fallbackActiveRef.current) break;
+          setScreenshotUrl(dataUrl);
+          const img = await loadImg(dataUrl);
+          latestImgRef.current = img;
+          pushFrame();
         } catch {
           // ignore transient errors
         }
-        await new Promise((r) => setTimeout(r, 100));
+        await new Promise((r) => setTimeout(r, 80));
       }
+      canvas.remove();
     })();
   };
 
