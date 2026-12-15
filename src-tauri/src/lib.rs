@@ -145,6 +145,21 @@ async fn send_watch_keyevent(
 }
 
 #[tauri::command]
+async fn send_watch_swipe(
+    state: State<'_, AdbManager>,
+    x1: u16,
+    y1: u16,
+    x2: u16,
+    y2: u16,
+    duration_ms: Option<u16>,
+    target: Option<String>,
+) -> Result<String, DiagnosticReport> {
+    state
+        .send_swipe(x1, y1, x2, y2, duration_ms.unwrap_or(220), target.as_deref())
+        .await
+}
+
+#[tauri::command]
 async fn open_external_url(app: tauri::AppHandle, url: String) -> Result<(), DiagnosticReport> {
     if !url.starts_with("https://") {
         return Err(DiagnosticReport::from_adb_error(
@@ -422,6 +437,7 @@ pub fn run() {
             get_removed_system_apps,
             reboot_watch,
             send_watch_keyevent,
+            send_watch_swipe,
             open_external_url,
             open_apkmirror_webview,
             close_apkmirror_webview,

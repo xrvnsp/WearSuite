@@ -244,6 +244,21 @@ export const tauriApi = {
     return invoke<string>('send_watch_keyevent', { keycode, target });
   },
 
+  async sendSwipe(
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    durationMs = 220,
+    target?: string
+  ): Promise<string> {
+    if (!isTauriRuntime()) {
+      await delay(150);
+      return `Sent swipe (${x1},${y1}) -> (${x2},${y2})`;
+    }
+    return invoke<string>('send_watch_swipe', { x1, y1, x2, y2, durationMs, target });
+  },
+
   async openExternalUrl(url: string): Promise<void> {
     if (!isTauriRuntime()) {
       window.open(url, '_blank', 'noopener,noreferrer');

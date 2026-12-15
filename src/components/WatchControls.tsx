@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
   Camera,
   Circle,
+  Dot,
   Download,
   FolderUp,
   Gauge,
@@ -47,6 +52,8 @@ export function WatchControls({
   const fallbackActiveRef = useRef(false);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
+  const drawTickerRef = useRef<number | null>(null);
+  const latestImgRef = useRef<HTMLImageElement | null>(null);
 
   useEffect(() => {
     if (!isRecording) return;
@@ -164,11 +171,39 @@ export function WatchControls({
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Canvas 2D context unavailable');
 
+    // Paint initial frame and grab first live frame before starting MediaRecorder
+    ctx.fillStyle = '#080a0f';
+    ctx.fillRect(0, 0, 450, 450);
+
+    const loadFrame = async () => {
+      const dataUrl = await tauriApi.captureScreenshot(target);
+      setScreenshotUrl(dataUrl);
+      await new Promise<void>((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          latestImgRef.current = img;
+          ctx.drawImage(img, 0, 0, 450, 450);
+          resolve();
+        };
+        img.onerror = () => resolve();
+        img.src = dataUrl;
+      });
+    };
+
+    try {
+      await loadFrame();
+    } catch {
+      // keep initial dark frame if first grab fails
+    }
+
     const stream = canvas.captureStream(10);
-    const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
-      ? 'video/webm;codecs=vp9'
+    const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp8')
+      ? 'video/webm;codecs=vp8'
       : 'video/webm';
-    const recorder = new MediaRecorder(stream, { mimeType });
+    const recorder = new MediaRecorder(stream, {
+      mimeType,
+      videoBitsPerSecond: 1_500_000,
+    });
     recordedChunksRef.current = [];
     recorder.ondataavailable = (e) => {
       if (e.data.size > 0) recordedChunksRef.current.push(e.data);
@@ -177,30 +212,32 @@ export function WatchControls({
     mediaRecorderRef.current = recorder;
     fallbackActiveRef.current = true;
 
-    // Continuous frame capture loop via adb exec-out screencap -p
+    // Keep a steady 10fps draw ticker so MediaRecorder always encodes continuous frames
+    drawTickerRef.current = window.setInterval(() => {
+      if (latestImgRef.current) {
+        ctx.drawImage(latestImgRef.current, 0, 0, 450, 450);
+      }
+    }, 100);
+
+    // Capture fresh frames with a 100ms yield so Virtual Buttons (keyevent/swipe) stay responsive
     (async () => {
       while (fallbackActiveRef.current) {
         try {
-          const dataUrl = await tauriApi.captureScreenshot(target);
-          if (!fallbackActiveRef.current) break;
-          await new Promise<void>((resolve) => {
-            const img = new Image();
-            img.onload = () => {
-              ctx.drawImage(img, 0, 0, 450, 450);
-              resolve();
-            };
-            img.onerror = () => resolve();
-            img.src = dataUrl;
-          });
+          await loadFrame();
         } catch {
-          await new Promise((r) => setTimeout(r, 250));
+          // ignore transient errors
         }
+        await new Promise((r) => setTimeout(r, 100));
       }
     })();
   };
 
   const stopFallbackRecorder = async (): Promise<RecordingResult> => {
     fallbackActiveRef.current = false;
+    if (drawTickerRef.current !== null) {
+      clearInterval(drawTickerRef.current);
+      drawTickerRef.current = null;
+    }
     const recorder = mediaRecorderRef.current;
     mediaRecorderRef.current = null;
     if (!recorder) {
@@ -448,6 +485,66 @@ export function WatchControls({
               </button>
             ))}
           </div>
+        </div>
+      </div>
+
+      {/* Virtual Touch & Swipe Pad */}
+      <div className="rounded-[22px] bg-[#151922] border border-[#252c3b] p-5 flex flex-wrap items-center justify-between gap-6">
+        <div>
+          <h3 className="text-sm font-bold text-white">Virtual Touch &amp; Swipe Pad</h3>
+          <p className="text-xs text-slate-400 mt-1 max-w-md">
+            Navigate tiles, notifications, and app drawers directly from your PC while recording or
+            taking screenshots.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2 w-36 shrink-0">
+          <div />
+          <button
+            disabled={!isConnected}
+            onClick={() => sendControl('Swipe Up', () => tauriApi.sendSwipe(225, 360, 225, 100, 200, target))}
+            className="h-10 rounded-xl bg-[#1c222e] hover:bg-[#0381fe] text-slate-200 hover:text-white flex items-center justify-center transition-colors disabled:opacity-40"
+            title="Swipe Up"
+          >
+            <ArrowUp className="w-4 h-4" />
+          </button>
+          <div />
+
+          <button
+            disabled={!isConnected}
+            onClick={() => sendControl('Swipe Left', () => tauriApi.sendSwipe(360, 225, 100, 225, 200, target))}
+            className="h-10 rounded-xl bg-[#1c222e] hover:bg-[#0381fe] text-slate-200 hover:text-white flex items-center justify-center transition-colors disabled:opacity-40"
+            title="Swipe Left"
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </button>
+          <button
+            disabled={!isConnected}
+            onClick={() => sendControl('Tap Center', () => tauriApi.sendSwipe(225, 225, 225, 225, 50, target))}
+            className="h-10 rounded-xl bg-[#0381fe]/20 hover:bg-[#0381fe] text-[#0381fe] hover:text-white flex items-center justify-center transition-colors disabled:opacity-40"
+            title="Tap Center"
+          >
+            <Dot className="w-6 h-6" />
+          </button>
+          <button
+            disabled={!isConnected}
+            onClick={() => sendControl('Swipe Right', () => tauriApi.sendSwipe(100, 225, 360, 225, 200, target))}
+            className="h-10 rounded-xl bg-[#1c222e] hover:bg-[#0381fe] text-slate-200 hover:text-white flex items-center justify-center transition-colors disabled:opacity-40"
+            title="Swipe Right"
+          >
+            <ArrowRight className="w-4 h-4" />
+          </button>
+
+          <div />
+          <button
+            disabled={!isConnected}
+            onClick={() => sendControl('Swipe Down', () => tauriApi.sendSwipe(225, 100, 225, 360, 200, target))}
+            className="h-10 rounded-xl bg-[#1c222e] hover:bg-[#0381fe] text-slate-200 hover:text-white flex items-center justify-center transition-colors disabled:opacity-40"
+            title="Swipe Down"
+          >
+            <ArrowDown className="w-4 h-4" />
+          </button>
+          <div />
         </div>
       </div>
 

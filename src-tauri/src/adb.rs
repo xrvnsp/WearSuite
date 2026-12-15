@@ -624,6 +624,28 @@ impl AdbManager {
         .await
     }
 
+    pub async fn send_swipe(
+        &self,
+        x1: u16,
+        y1: u16,
+        x2: u16,
+        y2: u16,
+        duration_ms: u16,
+        target: Option<&str>,
+    ) -> Result<String, DiagnosticReport> {
+        let xs1 = x1.to_string();
+        let ys1 = y1.to_string();
+        let xs2 = x2.to_string();
+        let ys2 = y2.to_string();
+        let dur = duration_ms.to_string();
+        self.run_for_target(
+            "Send watch swipe",
+            target,
+            &["shell", "input", "swipe", &xs1, &ys1, &xs2, &ys2, &dur],
+        )
+        .await
+    }
+
     pub async fn capture_screenshot(&self, target: Option<&str>) -> Result<String, DiagnosticReport> {
         let _guard = self.lock.lock().await;
         let adb_bin = Self::resolve_adb_binary();
