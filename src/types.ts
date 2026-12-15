@@ -55,6 +55,11 @@ export interface SavedWatchProfile {
   lastConnectedAt: number;
 }
 
+export interface RecordingResult {
+  localPath: string;
+  fileSizeBytes: number;
+}
+
 export interface RemovedSystemApp {
   packageName: string;
   label: string;

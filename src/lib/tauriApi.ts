@@ -3,6 +3,7 @@ import type {
   ApkMetadata,
   DiagnosticReport,
   DiscoveredWatch,
+  RecordingResult,
   RemovedSystemApp,
   SavedWatchProfile,
   WatchApp,
@@ -351,5 +352,24 @@ export const tauriApi = {
       };
     }
     return invoke<Record<string, string>>('get_installed_versions', { packages, target });
+  },
+
+  async startRecording(target?: string): Promise<void> {
+    if (!isTauriRuntime()) {
+      await delay(250);
+      return;
+    }
+    return invoke<void>('start_watch_recording', { target });
+  },
+
+  async stopRecording(): Promise<RecordingResult> {
+    if (!isTauriRuntime()) {
+      await delay(500);
+      return {
+        localPath: 'C:\\Users\\skill\\Videos\\wearsuite-recording-mock.mp4',
+        fileSizeBytes: 3_420_000,
+      };
+    }
+    return invoke<RecordingResult>('stop_watch_recording');
   },
 };

@@ -70,9 +70,23 @@ pub struct RemovedSystemApp {
     pub removed_at: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordingResult {
+    pub local_path: String,
+    pub file_size_bytes: u64,
+}
+
+struct RecordingSession {
+    child: tokio::process::Child,
+    target: Option<String>,
+    remote_path: String,
+}
+
 pub struct AdbManager {
     lock: Mutex<()>,
     active_target: Mutex<Option<String>>,
+    recording: Mutex<Option<RecordingSession>>,
 }
 
 impl AdbManager {
@@ -80,6 +94,7 @@ impl AdbManager {
         Self {
             lock: Mutex::new(()),
             active_target: Mutex::new(None),
+            recording: Mutex::new(None),
         }
     }
 
@@ -799,6 +814,119 @@ impl AdbManager {
             }
         }
         Ok(versions)
+    }
+
+    pub async fn start_recording(&self, target: Option<&str>) -> Result<(), DiagnosticReport> {
+        let mut rec_guard = self.recording.lock().await;
+        if rec_guard.is_some() {
+            return Err(DiagnosticReport::from_adb_error(
+                "Start recording",
+                "A screen recording is already in progress.",
+            ));
+        }
+
+        let resolved = match target {
+            Some(t) if !t.trim().is_empty() => Some(t.to_string()),
+            _ => self.active_target.lock().await.clone(),
+        };
+
+        let remote_path = "/sdcard/wearsuite_rec.mp4".to_string();
+        let adb_bin = Self::resolve_adb_binary();
+        let mut cmd = Command::new(&adb_bin);
+        if let Some(ref t) = resolved {
+            cmd.args(["-s", t, "shell", "screenrecord", "--time-limit", "180", &remote_path]);
+        } else {
+            cmd.args(["shell", "screenrecord", "--time-limit", "180", &remote_path]);
+        }
+
+        #[cfg(target_os = "windows")]
+        {
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+
+        let child = cmd.spawn().map_err(|e| {
+            DiagnosticReport::from_adb_error("Start recording", &format!("adb_not_found: {e}"))
+        })?;
+
+        *rec_guard = Some(RecordingSession {
+            child,
+            target: resolved,
+            remote_path,
+        });
+        Ok(())
+    }
+
+    pub async fn stop_recording(&self) -> Result<RecordingResult, DiagnosticReport> {
+        let mut session = {
+            let mut rec_guard = self.recording.lock().await;
+            rec_guard.take().ok_or_else(|| {
+                DiagnosticReport::from_adb_error(
+                    "Stop recording",
+                    "No active screen recording was found.",
+                )
+            })?
+        };
+
+        let target_ref = session.target.as_deref();
+        // Send SIGINT to screenrecord on the watch so it finalizes the MP4 moov atom cleanly
+        let _ = self
+            .run_for_target(
+                "Finalize recording",
+                target_ref,
+                &["shell", "pkill -2 screenrecord || kill -2 $(pidof screenrecord)"],
+            )
+            .await;
+
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_millis(2500),
+            session.child.wait(),
+        )
+        .await;
+        let _ = session.child.kill().await;
+
+        let out_dir = dirs::video_dir()
+            .or_else(dirs::download_dir)
+            .unwrap_or_else(std::env::temp_dir);
+        let _ = fs::create_dir_all(&out_dir);
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let local_path = out_dir.join(format!("wearsuite-recording-{ts}.mp4"));
+        let local_str = local_path.to_string_lossy().to_string();
+
+        let pull_res = self
+            .run_for_target(
+                "Pull watch recording",
+                target_ref,
+                &["pull", &session.remote_path, &local_str],
+            )
+            .await;
+
+        // Always delete temporary recording from watch storage
+        let _ = self
+            .run_for_target(
+                "Cleanup watch recording",
+                target_ref,
+                &["shell", "rm", "-f", &session.remote_path],
+            )
+            .await;
+
+        pull_res?;
+
+        let size = fs::metadata(&local_path).map(|m| m.len()).unwrap_or(0);
+        if size == 0 {
+            return Err(DiagnosticReport::from_adb_error(
+                "Stop recording",
+                "Watch recording file was empty. Keep the watch screen awake while recording.",
+            ));
+        }
+
+        Ok(RecordingResult {
+            local_path: local_str,
+            file_size_bytes: size,
+        })
     }
 }
 

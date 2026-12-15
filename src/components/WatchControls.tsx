@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Camera,
+  Circle,
   Download,
   FolderUp,
   Gauge,
@@ -8,11 +9,13 @@ import {
   Monitor,
   Power,
   RotateCcw,
+  Square,
   Sun,
+  Video,
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import type { DiagnosticReport, WatchTweaks } from '../types';
+import type { DiagnosticReport, RecordingResult, WatchTweaks } from '../types';
 import { normalizeDiagnosticError, tauriApi } from '../lib/tauriApi';
 import { NotoEmoji } from './NotoEmoji';
 import watchMockupImg from '../assets/watch-mockup.png';
@@ -34,6 +37,19 @@ export function WatchControls({
   const [capturing, setCapturing] = useState(false);
   const [tweaks, setTweaks] = useState<WatchTweaks>({ density: null, animationScale: 1.0 });
   const [tweakBusy, setTweakBusy] = useState(false);
+
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingBusy, setRecordingBusy] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [lastRecording, setLastRecording] = useState<RecordingResult | null>(null);
+
+  useEffect(() => {
+    if (!isRecording) return;
+    const timer = setInterval(() => {
+      setRecordingSeconds((s) => s + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [isRecording]);
 
   useEffect(() => {
     if (!isConnected) return;
@@ -136,6 +152,35 @@ export function WatchControls({
     }
   };
 
+  const handleToggleRecording = async () => {
+    setRecordingBusy(true);
+    try {
+      if (!isRecording) {
+        setLastRecording(null);
+        setRecordingSeconds(0);
+        await tauriApi.startRecording(target);
+        setIsRecording(true);
+      } else {
+        const res = await tauriApi.stopRecording();
+        setIsRecording(false);
+        setLastRecording(res);
+      }
+    } catch (err) {
+      setIsRecording(false);
+      onError(normalizeDiagnosticError(err, isRecording ? 'Stop recording' : 'Start recording'));
+    } finally {
+      setRecordingBusy(false);
+    }
+  };
+
+  const formatDuration = (secs: number) => {
+    const mins = Math.floor(secs / 60)
+      .toString()
+      .padStart(2, '0');
+    const rem = (secs % 60).toString().padStart(2, '0');
+    return `${mins}:${rem}`;
+  };
+
   return (
     <div className="space-y-5">
       {/* Screenshot & Mockup Export */}
@@ -201,6 +246,61 @@ export function WatchControls({
             </div>
           </div>
         </div>
+      </div>
+
+      {/* Watch Screen Recording */}
+      <div className="rounded-[22px] bg-[#151922] border border-[#252c3b] p-6 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-start gap-4">
+          <div
+            className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 ${
+              isRecording ? 'bg-rose-500/20 text-rose-400' : 'bg-[#0381fe]/15 text-[#0381fe]'
+            }`}
+          >
+            <Video className="w-6 h-6" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2.5">
+              <h3 className="text-base font-bold text-white">Watch Screen Recording</h3>
+              {isRecording && (
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-rose-500/20 text-rose-400">
+                  <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping" />
+                  REC {formatDuration(recordingSeconds)} / 03:00
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-slate-400 mt-1 max-w-xl">
+              Records your watch screen as MP4 (<code className="text-slate-300">screenrecord</code>), pulls it straight to your PC Videos folder, and cleans up the temporary file from the watch.
+            </p>
+            {lastRecording && (
+              <p className="text-xs text-emerald-400 mt-2 font-mono break-all">
+                Saved ({(lastRecording.fileSizeBytes / (1000 * 1000)).toFixed(1)} MB):{' '}
+                {lastRecording.localPath}
+              </p>
+            )}
+          </div>
+        </div>
+
+        <button
+          disabled={!isConnected || recordingBusy}
+          onClick={handleToggleRecording}
+          className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl text-xs font-semibold transition-colors disabled:opacity-40 ${
+            isRecording
+              ? 'bg-rose-500 hover:bg-rose-400 text-white'
+              : 'bg-[#0381fe] hover:bg-[#1a8eff] text-white'
+          }`}
+        >
+          {isRecording ? (
+            <>
+              <Square className="w-3.5 h-3.5 fill-current" />
+              {recordingBusy ? 'Saving MP4...' : 'Stop & Save MP4'}
+            </>
+          ) : (
+            <>
+              <Circle className="w-3.5 h-3.5 fill-rose-400 text-rose-400" />
+              {recordingBusy ? 'Starting...' : 'Start Recording'}
+            </>
+          )}
+        </button>
       </div>
 
       {/* DPI & Animation Tweaks + Media Push */}

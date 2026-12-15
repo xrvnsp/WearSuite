@@ -4,8 +4,8 @@ mod mdns;
 mod oem_updates;
 
 use adb::{
-    AdbManager, ApkMetadata, RemovedSystemApp, SavedWatchProfile, WatchApp, WatchTelemetry,
-    WatchTweaks,
+    AdbManager, ApkMetadata, RecordingResult, RemovedSystemApp, SavedWatchProfile, WatchApp,
+    WatchTelemetry, WatchTweaks,
 };
 use diagnostics::DiagnosticReport;
 use mdns::DiscoveredWatch;
@@ -261,6 +261,21 @@ async fn get_installed_versions(
 }
 
 #[tauri::command]
+async fn start_watch_recording(
+    state: State<'_, AdbManager>,
+    target: Option<String>,
+) -> Result<(), DiagnosticReport> {
+    state.start_recording(target.as_deref()).await
+}
+
+#[tauri::command]
+async fn stop_watch_recording(
+    state: State<'_, AdbManager>,
+) -> Result<RecordingResult, DiagnosticReport> {
+    state.stop_recording().await
+}
+
+#[tauri::command]
 async fn get_pc_wifi_ssid() -> Result<Option<String>, DiagnosticReport> {
     #[cfg(target_os = "windows")]
     {
@@ -411,6 +426,8 @@ pub fn run() {
             get_saved_watches,
             save_watch_profile,
             get_installed_versions,
+            start_watch_recording,
+            stop_watch_recording,
             get_pc_wifi_ssid,
         ])
         .run(tauri::generate_context!())
