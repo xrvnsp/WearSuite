@@ -95,8 +95,14 @@ pub struct RecordingStartResult {
     pub note: Option<String>,
 }
 
+/// On-device helper for smooth XR recordings. Source and build steps: `src-tauri/framepump`.
+const FRAME_PUMP_JAR: &[u8] = include_bytes!("../framepump/framepump.jar");
+const FRAME_PUMP_REMOTE_PATH: &str = "/data/local/tmp/wearsuite_framepump.jar";
+
 struct RecordingSession {
     child: tokio::process::Child,
+    /// Keeps an XR display compositing while it is recorded (see `start_frame_pump`).
+    frame_pump: Option<tokio::process::Child>,
     target: Option<String>,
     remote_path: String,
     local_path: Option<PathBuf>,
@@ -1229,6 +1235,46 @@ impl AdbManager {
         None
     }
 
+    /// Starts the on-device helper that makes Android redraw an XR display steadily during a recording.
+    ///
+    /// XR compositors draw straight into the on-screen buffer, so Android's screen mirror only gets a new
+    /// frame when something else on that display changes, and recordings drop to a few FPS. The helper
+    /// stops by itself when the returned `adb` process ends. Recording still works without it.
+    async fn start_frame_pump(
+        &self,
+        target: Option<&str>,
+        logical_id: &str,
+    ) -> Option<tokio::process::Child> {
+        let local_jar = std::env::temp_dir().join("wearsuite_framepump.jar");
+        fs::write(&local_jar, FRAME_PUMP_JAR).ok()?;
+        self.run_for_target(
+            "Prepare smooth recording",
+            target,
+            &["push", &local_jar.to_string_lossy(), FRAME_PUMP_REMOTE_PATH],
+        )
+        .await
+        .ok()?;
+
+        let mut cmd = Command::new(Self::resolve_adb_binary());
+        if let Some(t) = target {
+            cmd.args(["-s", t]);
+        }
+        cmd.args(["shell", &frame_pump_command(logical_id)]);
+        // The helper runs until its stdin closes, so the pipe has to stay open while recording.
+        cmd.stdin(std::process::Stdio::piped());
+        cmd.stdout(std::process::Stdio::null());
+        cmd.stderr(std::process::Stdio::null());
+        cmd.kill_on_drop(true);
+
+        #[cfg(target_os = "windows")]
+        {
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+
+        cmd.spawn().ok()
+    }
+
     pub async fn start_recording(
         &self,
         target: Option<&str>,
@@ -1271,6 +1317,14 @@ impl AdbManager {
 
         let mut scrcpy_err_note: Option<String> = None;
 
+        // Glasses are an external display; a watch or phone screen is always Display 0 and needs no help.
+        let mut frame_pump = match scrcpy_display_id.and_then(external_logical_display) {
+            Some(id) => self.start_frame_pump(resolved.as_deref(), id).await,
+            None => None,
+        };
+        // 60 moving frames per second need more than the 6M that suits a mostly still watch screen.
+        let full_bitrate = if frame_pump.is_some() { "16M" } else { "6M" };
+
         // If user selected a physical SurfaceFlinger display that is not exposed via scrcpy,
         // skip scrcpy (instead of silently recording Display 0) and try native `screenrecord`.
         let scrcpy_explicitly_empty = matches!(scrcpy_display_id, Some(s) if s.trim().is_empty())
@@ -1307,13 +1361,13 @@ impl AdbManager {
 
             let attempt_configs: Vec<(Option<String>, &str, Option<&str>)> = if crop_arg.is_some() {
                 vec![
-                    (crop_arg.clone(), "6M", None),
-                    (None, "6M", None),
+                    (crop_arg.clone(), full_bitrate, None),
+                    (None, full_bitrate, None),
                     (None, "4M", Some("1280")),
                 ]
             } else {
                 vec![
-                    (None, "6M", None),
+                    (None, full_bitrate, None),
                     (None, "4M", Some("1280")),
                 ]
             };
@@ -1410,6 +1464,7 @@ impl AdbManager {
                     if !exited && started_ok {
                         *rec_guard = Some(RecordingSession {
                             child,
+                            frame_pump: frame_pump.take(),
                             target: resolved,
                             remote_path: String::new(),
                             local_path: Some(local_mp4),
@@ -1494,6 +1549,7 @@ impl AdbManager {
 
         *rec_guard = Some(RecordingSession {
             child,
+            frame_pump,
             target: resolved,
             remote_path,
             local_path: None,
@@ -1537,6 +1593,9 @@ impl AdbManager {
                 )
             })?
         };
+
+        // Dropping the process ends it, and the on-device helper with it.
+        drop(session.frame_pump.take());
 
         let target_ref = session.target.as_deref();
 
@@ -1987,6 +2046,19 @@ struct LogicalDisplayMeta {
     is_virtual: bool,
 }
 
+/// The logical display ID when it names an external display (anything but the built-in Display 0).
+fn external_logical_display(id: &str) -> Option<&str> {
+    let id = id.trim();
+    matches!(id.parse::<u32>(), Ok(n) if n != 0).then_some(id)
+}
+
+/// Asks for more redraws than Android's 60 Hz composition rate so that no composition is missed.
+fn frame_pump_command(logical_id: &str) -> String {
+    format!(
+        "CLASSPATH={FRAME_PUMP_REMOTE_PATH} app_process / com.wearsuite.recorder.FramePump {logical_id} 90"
+    )
+}
+
 fn parse_scrcpy_res_hint(hint: &str) -> Option<(u32, u32)> {
     let re = Regex::new(r"(\d+)\s*x\s*(\d+)").ok()?;
     for caps in re.captures_iter(hint) {
@@ -2207,6 +2279,15 @@ Logical Displays: size=3
         assert_eq!(d5.sf_id.as_deref(), Some("4619827552459668225"));
         assert_eq!(d5.size, Some((3840, 1200)));
         assert!(!d5.is_virtual);
+    }
+
+    #[test]
+    fn test_external_logical_display() {
+        assert_eq!(external_logical_display("11"), Some("11"));
+        assert_eq!(external_logical_display(" 13 "), Some("13"));
+        assert_eq!(external_logical_display("0"), None);
+        assert_eq!(external_logical_display(""), None);
+        assert_eq!(external_logical_display("11; reboot"), None);
     }
 
     #[test]
