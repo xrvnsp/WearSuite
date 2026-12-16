@@ -29,28 +29,45 @@ import type {
   RecordingResult,
   WatchTweaks,
 } from '../types';
+import { displayToRecord } from '../lib/displays';
 import { normalizeDiagnosticError, tauriApi } from '../lib/tauriApi';
 import { NotoEmoji } from './NotoEmoji';
 import watchMockupImg from '../assets/watch-mockup.png';
 
 interface WatchControlsProps {
   target?: string;
+  model?: string;
   isConnected: boolean;
   deviceProfile: DeviceProfile;
   onChangeProfile: (profile: DeviceProfile) => void;
   displays: DisplayInfo[];
+  onDisplaysChange: (displays: DisplayInfo[]) => void;
   selectedDisplayId?: string;
   onSelectDisplayId: (id: string) => void;
   onPushMedia: () => void;
   onError: (report: DiagnosticReport) => void;
 }
 
+const GLASSES_ASLEEP: DiagnosticReport = {
+  code: 'GLASSES_ASLEEP',
+  title: 'The glasses are asleep',
+  summary: 'The glasses screen is off, so there is nothing to record yet.',
+  steps: [
+    'Put the glasses on and wait until you can see the picture in them.',
+    'Check that the cable to the neckband is plugged in.',
+    'Press Start Recording again.',
+  ],
+  technicalLog: 'The glasses are asleep. Put them on, then press Start Recording again.',
+};
+
 export function WatchControls({
   target,
+  model,
   isConnected,
   deviceProfile,
   onChangeProfile,
   displays,
+  onDisplaysChange,
   selectedDisplayId,
   onSelectDisplayId,
   onPushMedia,
@@ -186,7 +203,7 @@ export function WatchControls({
     }
   };
 
-  const startFallbackRecorder = async () => {
+  const startFallbackRecorder = async (displayId?: string) => {
     const canvas = document.createElement('canvas');
     canvas.width = 450;
     canvas.height = 450;
@@ -213,7 +230,7 @@ export function WatchControls({
     // Grab first real frame to lock the exact device aspect ratio (Watch 1:1 or XR One-Eye 16:9)
     let useLeftEyeCrop = false;
     try {
-      const firstUrl = await tauriApi.captureScreenshot(target, selectedDisplayId);
+      const firstUrl = await tauriApi.captureScreenshot(target, displayId);
       setScreenshotUrl(firstUrl);
       const firstImg = await loadImg(firstUrl);
       const isSbs = firstImg.naturalWidth / Math.max(1, firstImg.naturalHeight) >= 2.4;
@@ -266,7 +283,7 @@ export function WatchControls({
     (async () => {
       while (fallbackActiveRef.current) {
         try {
-          const dataUrl = await tauriApi.captureScreenshot(target, selectedDisplayId);
+          const dataUrl = await tauriApi.captureScreenshot(target, displayId);
           if (!fallbackActiveRef.current) break;
           setScreenshotUrl(dataUrl);
           const img = await loadImg(dataUrl);
@@ -312,10 +329,19 @@ export function WatchControls({
         setRecordingError(null);
         setRecordingEngine(null);
         setRecordingSeconds(0);
-        const activeDisp = displays.find((d) => d.id === selectedDisplayId) ?? displays[0];
+        let activeDisp = displays.find((d) => d.id === selectedDisplayId) ?? displays[0];
+        if (deviceProfile === 'xr') {
+          // The glasses come and go as they sleep and wake, so the list read on connect may be out of date.
+          const current = await tauriApi.getDisplays(target);
+          const chosen = displayToRecord(current, displays, selectedDisplayId, model);
+          onDisplaysChange(current);
+          if (!chosen) throw GLASSES_ASLEEP;
+          activeDisp = chosen;
+          onSelectDisplayId(chosen.id);
+        }
         const startInfo = await tauriApi.startRecording(
           target,
-          selectedDisplayId,
+          activeDisp?.id,
           activeDisp?.scrcpyId,
           deviceProfile === 'xr' && cropOneEye
         );
@@ -327,7 +353,7 @@ export function WatchControls({
           recordingModeRef.current = 'native';
         } else {
           recordingModeRef.current = 'fallback';
-          await startFallbackRecorder();
+          await startFallbackRecorder(activeDisp?.id);
         }
         setIsRecording(true);
       } else {
@@ -449,7 +475,7 @@ export function WatchControls({
             <p className="text-xs text-slate-400 mt-1 max-w-md">
               {deviceProfile === 'watch'
                 ? 'Capture your watch screen over Wi-Fi and export either the raw PNG or framed inside the Galaxy Watch mockup.'
-                : 'Select your XR / External display above to capture or record the live XR viewport instead of Display 0.'}
+                : 'Put the glasses on, then capture or record. Recording finds the glasses by itself.'}
             </p>
             <div className="mt-4 flex flex-wrap items-center gap-2.5">
               <button

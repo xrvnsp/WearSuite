@@ -2,10 +2,14 @@ export type NavSection = 'dashboard' | 'apps' | 'watchfaces' | 'install' | 'cont
 
 export type DeviceProfile = 'watch' | 'xr';
 
+/** `external` is the XR glasses; it only exists while they are awake. `appWindow` is a hidden virtual display. */
+export type DisplayKind = 'external' | 'builtIn' | 'appWindow';
+
 export interface DisplayInfo {
   id: string;
   scrcpyId: string;
   label: string;
+  kind: DisplayKind;
 }
 
 export interface RecordingStartResult {

@@ -19,6 +19,7 @@ import type {
   WatchApp,
   WatchTelemetry,
 } from './types';
+import { defaultDisplay } from './lib/displays';
 import { isTauriRuntime, normalizeDiagnosticError, tauriApi } from './lib/tauriApi';
 import { Sidebar } from './components/Sidebar';
 import { WatchStatusPill } from './components/WatchStatusPill';
@@ -83,20 +84,7 @@ export default function App() {
         const dispList = await tauriApi.getDisplays(target ?? info.target);
         setDisplays(dispList);
         if (dispList.length > 0) {
-          // Prefer a real external (non-virtual) physical display if attached, otherwise default to Display 0
-          const isRealExternal = (d: DisplayInfo, idx: number) => {
-            const lbl = d.label.toLowerCase();
-            return (
-              idx > 0 &&
-              !lbl.includes('virtual') &&
-              !lbl.includes('keyboard') &&
-              !lbl.includes('overlay')
-            );
-          };
-          const extDisp =
-            dispList.find((d, idx) => isRealExternal(d, idx) && d.scrcpyId !== '') ??
-            dispList.find((d, idx) => isRealExternal(d, idx));
-          const preferred = extDisp ?? dispList[0];
+          const preferred = defaultDisplay(dispList) ?? dispList[0];
           const existingValid =
             selectedDisplayId && dispList.some((d) => d.id === selectedDisplayId);
           activeDispId = existingValid ? selectedDisplayId : preferred.id;
@@ -692,10 +680,12 @@ export default function App() {
             {activeSection === 'controls' && (
               <WatchControls
                 target={telemetry?.target}
+                model={telemetry?.model}
                 isConnected={Boolean(telemetry?.connected)}
                 deviceProfile={deviceProfile}
                 onChangeProfile={setDeviceProfile}
                 displays={displays}
+                onDisplaysChange={setDisplays}
                 selectedDisplayId={selectedDisplayId}
                 onSelectDisplayId={setSelectedDisplayId}
                 onPushMedia={handleBrowseMedia}

@@ -294,8 +294,8 @@ export const tauriApi = {
   async getDisplays(target?: string): Promise<DisplayInfo[]> {
     if (!isTauriRuntime()) {
       return [
-        { id: '0', scrcpyId: '0', label: 'Display 0 (Primary)' },
-        { id: '2', scrcpyId: '2', label: 'Display 2 (XR / External) (3840x1080)' },
+        { id: '2', scrcpyId: '2', label: 'Glasses / external screen (3840x1080)', kind: 'external' },
+        { id: '0', scrcpyId: '0', label: 'Built-in screen (1920x1080)', kind: 'builtIn' },
       ];
     }
     return invoke<DisplayInfo[]>('get_device_displays', { target });

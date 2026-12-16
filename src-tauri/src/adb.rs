@@ -85,6 +85,18 @@ pub struct DisplayInfo {
     pub id: String,
     pub scrcpy_id: String,
     pub label: String,
+    pub kind: DisplayKind,
+}
+
+/// What a display is, in the order the app lists them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DisplayKind {
+    /// A physical external screen: the XR glasses. Only exists while the glasses are awake.
+    External,
+    BuiltIn,
+    /// A hidden virtual display. VITURE's launcher runs every open app in one of these.
+    AppWindow,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -860,29 +872,22 @@ impl AdbManager {
             }
             used_ids.insert(screencap_id.clone());
 
-            let size_hint = meta.and_then(|m| m.size).map(|(w, h)| format!("({w}x{h})"));
-            let label = if !res_hint.is_empty() {
-                format!("Display {logical} {res_hint}")
-            } else if let Some(sh) = size_hint {
-                if is_virtual {
-                    format!("Display {logical} {sh} (virtual)")
-                } else if logical == "0" {
-                    format!("Display {logical} {sh} (Primary)")
-                } else {
-                    format!("Display {logical} {sh} (XR / External)")
-                }
+            let kind = if is_virtual {
+                DisplayKind::AppWindow
             } else if logical == "0" {
-                format!("Display {logical} (Primary)")
-            } else if is_virtual {
-                format!("Display {logical} (Virtual)")
+                DisplayKind::BuiltIn
             } else {
-                format!("Display {logical} (XR / External)")
+                DisplayKind::External
             };
-
+            let size = meta
+                .and_then(|m| m.size)
+                .or_else(|| parse_scrcpy_res_hint(res_hint));
+            let name = meta.and_then(|m| m.name.as_deref());
             displays.push(DisplayInfo {
                 id: screencap_id,
                 scrcpy_id: logical.clone(),
-                label,
+                label: display_label(kind, logical, name, size),
+                kind,
             });
         }
 
@@ -934,6 +939,11 @@ impl AdbManager {
                 id,
                 scrcpy_id,
                 label: format!("{disp_tag} ({})", details.join(", ")),
+                kind: if idx == 0 {
+                    DisplayKind::BuiltIn
+                } else {
+                    DisplayKind::External
+                },
             });
         }
 
@@ -942,8 +952,11 @@ impl AdbManager {
                 id: "0".to_string(),
                 scrcpy_id: "0".to_string(),
                 label: "Display 0 (Default)".to_string(),
+                kind: DisplayKind::BuiltIn,
             });
         }
+        // Glasses first, hidden app windows last.
+        displays.sort_by_key(|d| d.kind);
 
         Ok(displays)
     }
@@ -2046,6 +2059,23 @@ struct LogicalDisplayMeta {
     is_virtual: bool,
 }
 
+fn display_label(
+    kind: DisplayKind,
+    logical: &str,
+    name: Option<&str>,
+    size: Option<(u32, u32)>,
+) -> String {
+    let size = size.map(|(w, h)| format!(" ({w}x{h})")).unwrap_or_default();
+    match kind {
+        DisplayKind::External => format!("Glasses / external screen{size}"),
+        DisplayKind::BuiltIn => format!("Built-in screen{size}"),
+        DisplayKind::AppWindow => {
+            let name = name.filter(|n| !n.is_empty()).unwrap_or("hidden");
+            format!("App window {logical}: {name}{size}")
+        }
+    }
+}
+
 /// The logical display ID when it names an external display (anything but the built-in Display 0).
 fn external_logical_display(id: &str) -> Option<&str> {
     let id = id.trim();
@@ -2279,6 +2309,21 @@ Logical Displays: size=3
         assert_eq!(d5.sf_id.as_deref(), Some("4619827552459668225"));
         assert_eq!(d5.size, Some((3840, 1200)));
         assert!(!d5.is_virtual);
+    }
+
+    #[test]
+    fn test_display_labels_and_order() {
+        assert_eq!(
+            display_label(DisplayKind::External, "13", Some("HDMI Screen"), Some((3840, 1200))),
+            "Glasses / external screen (3840x1200)"
+        );
+        assert_eq!(
+            display_label(DisplayKind::AppWindow, "6", Some("AppLauncher-VD-1"), Some((1920, 1080))),
+            "App window 6: AppLauncher-VD-1 (1920x1080)"
+        );
+        assert_eq!(display_label(DisplayKind::BuiltIn, "0", None, None), "Built-in screen");
+        assert!(DisplayKind::External < DisplayKind::BuiltIn);
+        assert!(DisplayKind::BuiltIn < DisplayKind::AppWindow);
     }
 
     #[test]
