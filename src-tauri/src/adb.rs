@@ -1346,22 +1346,22 @@ impl AdbManager {
         let target_ref = session.target.as_deref();
 
         if session.is_scrcpy {
-            // Stop scrcpy-server on device via fast `ps -A -o PID,ARGS` so scrcpy.exe receives EOF and finalizes the MP4 moov atom
+            // Pass the stop pipeline as a single `adb shell` argument (without nested `sh -c`,
+            // which adb joins unquoted and truncates at the first space) so scrcpy-server
+            // terminates cleanly, sends EOF, and scrcpy.exe writes the MP4 `moov` atom.
             let _ = self
                 .run_for_target(
                     "Finalize scrcpy recording",
                     target_ref,
                     &[
                         "shell",
-                        "sh",
-                        "-c",
                         "ps -A -o PID,ARGS | while read pid args; do case \"$args\" in *com.genymobile.scrcpy*) kill -TERM \"$pid\" 2>/dev/null;; esac; done",
                     ],
                 )
                 .await;
 
             let waited = tokio::time::timeout(
-                std::time::Duration::from_millis(6000),
+                std::time::Duration::from_millis(8000),
                 session.child.wait(),
             )
             .await;
@@ -1393,27 +1393,43 @@ impl AdbManager {
                 };
                 return Err(DiagnosticReport::from_adb_error("Stop recording", &detail));
             }
+            if !mp4_has_moov(&local_path) {
+                let detail = if log_txt.is_empty() {
+                    format!(
+                        "Recording file ({size} bytes) was saved to {} without a finalized MP4 moov atom (timed out waiting for scrcpy to flush).",
+                        local_path.display()
+                    )
+                } else {
+                    format!(
+                        "Recording file ({size} bytes) was saved to {} without a finalized MP4 moov atom.\n\nscrcpy log:\n{log_txt}",
+                        local_path.display()
+                    )
+                };
+                return Err(DiagnosticReport::from_adb_error("Stop recording", &detail));
+            }
             return Ok(RecordingResult {
                 local_path: local_path.to_string_lossy().to_string(),
                 file_size_bytes: size,
             });
         }
 
-        // Send SIGINT to screenrecord on the watch so it finalizes the MP4 moov atom cleanly
+        // Send SIGINT to screenrecord on the watch (single `adb shell` arg so the fallback runs properly)
         let _ = self
             .run_for_target(
                 "Finalize recording",
                 target_ref,
-                &["shell", "sh", "-c", "kill -INT $(pidof screenrecord) 2>/dev/null || pkill -2 screenrecord 2>/dev/null"],
+                &["shell", "kill -INT $(pidof screenrecord) 2>/dev/null || pkill -2 screenrecord 2>/dev/null"],
             )
             .await;
 
-        let _ = tokio::time::timeout(
-            std::time::Duration::from_millis(3000),
+        let waited = tokio::time::timeout(
+            std::time::Duration::from_millis(5000),
             session.child.wait(),
         )
         .await;
-        let _ = session.child.kill().await;
+        if waited.is_err() {
+            kill_process_tree(&mut session.child).await;
+        }
 
         let out_dir = dirs::video_dir()
             .or_else(dirs::download_dir)
@@ -1452,12 +1468,63 @@ impl AdbManager {
                 "Watch recording file was empty. Keep the watch screen awake while recording.",
             ));
         }
+        if !mp4_has_moov(&local_path) {
+            return Err(DiagnosticReport::from_adb_error(
+                "Stop recording",
+                &format!(
+                    "Watch recording ({size} bytes) was saved to {} without a finalized MP4 moov atom.",
+                    local_path.display()
+                ),
+            ));
+        }
 
         Ok(RecordingResult {
             local_path: local_str,
             file_size_bytes: size,
         })
     }
+}
+
+fn mp4_has_moov(path: &std::path::Path) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut file) = fs::File::open(path) else {
+        return false;
+    };
+    let Ok(file_len) = file.metadata().map(|m| m.len()) else {
+        return false;
+    };
+    let mut pos: u64 = 0;
+    let mut header = [0u8; 8];
+    while pos + 8 <= file_len {
+        if file.seek(SeekFrom::Start(pos)).is_err() || file.read_exact(&mut header).is_err() {
+            break;
+        }
+        if &header[4..8] == b"moov" {
+            return true;
+        }
+        let size32 = u32::from_be_bytes([header[0], header[1], header[2], header[3]]) as u64;
+        let box_size = if size32 == 1 {
+            let mut ext = [0u8; 8];
+            if file.read_exact(&mut ext).is_err() {
+                break;
+            }
+            let ext_size = u64::from_be_bytes(ext);
+            if ext_size < 16 {
+                break;
+            }
+            ext_size
+        } else {
+            size32
+        };
+        if box_size < 8 {
+            break;
+        }
+        let Some(next) = pos.checked_add(box_size) else {
+            break;
+        };
+        pos = next;
+    }
+    false
 }
 
 async fn kill_process_tree(child: &mut tokio::process::Child) {
