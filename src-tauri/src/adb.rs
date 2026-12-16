@@ -88,6 +88,8 @@ struct RecordingSession {
     child: tokio::process::Child,
     target: Option<String>,
     remote_path: String,
+    local_path: Option<PathBuf>,
+    is_scrcpy: bool,
 }
 
 pub struct AdbManager {
@@ -125,6 +127,31 @@ impl AdbManager {
             }
         }
         "adb".to_string()
+    }
+
+    fn resolve_scrcpy_binary() -> Option<(String, Option<String>)> {
+        if let Ok(exe_path) = std::env::current_exe() {
+            if let Some(dir) = exe_path.parent() {
+                let candidates = [
+                    "scrcpy.exe",
+                    "scrcpy",
+                    "scrcpy-x86_64-pc-windows-msvc.exe",
+                ];
+                for candidate in candidates {
+                    let path = dir.join(candidate);
+                    if path.exists() {
+                        let server = dir.join("scrcpy-server");
+                        let server_str = if server.exists() {
+                            Some(server.to_string_lossy().to_string())
+                        } else {
+                            None
+                        };
+                        return Some((path.to_string_lossy().to_string(), server_str));
+                    }
+                }
+            }
+        }
+        None
     }
 
     async fn run_adb(&self, action: &str, args: &[&str]) -> Result<String, DiagnosticReport> {
@@ -933,10 +960,51 @@ impl AdbManager {
         Ok(versions)
     }
 
+    async fn probe_display_size(
+        &self,
+        target: Option<&str>,
+        display_id: Option<&str>,
+    ) -> Option<(u32, u32)> {
+        let _guard = self.lock.lock().await;
+        let adb_bin = Self::resolve_adb_binary();
+        let mut args: Vec<String> = Vec::new();
+        if let Some(t) = target {
+            args.push("-s".into());
+            args.push(t.to_string());
+        }
+        args.push("exec-out".into());
+        args.push("screencap".into());
+        if let Some(d) = display_id.filter(|s| !s.trim().is_empty()) {
+            args.push("-d".into());
+            args.push(d.to_string());
+        }
+        args.push("-p".into());
+
+        let mut cmd = Command::new(&adb_bin);
+        cmd.args(&args);
+        #[cfg(target_os = "windows")]
+        {
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let out = cmd.output().await.ok()?;
+        let bytes = out.stdout;
+        // PNG IHDR starts at byte 16 (width: u32 BE, height: u32 BE)
+        if bytes.len() >= 24 && &bytes[0..8] == b"\x89PNG\r\n\x1a\n" {
+            let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+            let h = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+            if w > 0 && h > 0 {
+                return Some((w, h));
+            }
+        }
+        None
+    }
+
     pub async fn start_recording(
         &self,
         target: Option<&str>,
         display_id: Option<&str>,
+        crop_one_eye: bool,
     ) -> Result<bool, DiagnosticReport> {
         let mut rec_guard = self.recording.lock().await;
         if rec_guard.is_some() {
@@ -951,7 +1019,7 @@ impl AdbManager {
             _ => self.active_target.lock().await.clone(),
         };
 
-        // Wake watch display so screenrecord / screencap has active frames
+        // Wake display so encoder receives active frames
         let _ = self
             .run_for_target(
                 "Wake watch screen",
@@ -960,6 +1028,80 @@ impl AdbManager {
             )
             .await;
 
+        let out_dir = dirs::video_dir()
+            .or_else(dirs::download_dir)
+            .unwrap_or_else(std::env::temp_dir);
+        let _ = fs::create_dir_all(&out_dir);
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let local_mp4 = out_dir.join(format!("wearsuite-recording-{ts}.mp4"));
+        let local_mp4_str = local_mp4.to_string_lossy().to_string();
+
+        // 1. Prefer bundled scrcpy for true 30-60 FPS hardware MP4 recording + native SBS crop
+        if let Some((scrcpy_bin, server_opt)) = Self::resolve_scrcpy_binary() {
+            let mut crop_arg: Option<String> = None;
+            if crop_one_eye {
+                if let Some((w, h)) = self
+                    .probe_display_size(resolved.as_deref(), display_id)
+                    .await
+                {
+                    if (w as f32) / (h as f32) >= 2.2 {
+                        crop_arg = Some(format!("{}:{}:0:0", w / 2, h));
+                    }
+                }
+            }
+
+            let mut args: Vec<String> = Vec::new();
+            if let Some(ref t) = resolved {
+                args.push(format!("--serial={t}"));
+            }
+            if let Some(d) = display_id.filter(|s| !s.trim().is_empty()) {
+                args.push(format!("--display-id={d}"));
+            }
+            if let Some(ref c) = crop_arg {
+                args.push(format!("--crop={c}"));
+            }
+            args.extend([
+                "--no-window".into(),
+                "--no-audio".into(),
+                "--no-control".into(),
+                format!("--record={local_mp4_str}"),
+            ]);
+
+            let mut cmd = Command::new(&scrcpy_bin);
+            cmd.args(&args);
+            cmd.env("ADB", Self::resolve_adb_binary());
+            if let Some(srv) = server_opt {
+                cmd.env("SCRCPY_SERVER_PATH", srv);
+            }
+            cmd.stdout(std::process::Stdio::piped());
+            cmd.stderr(std::process::Stdio::piped());
+
+            #[cfg(target_os = "windows")]
+            {
+                const CREATE_NO_WINDOW: u32 = 0x08000000;
+                cmd.creation_flags(CREATE_NO_WINDOW);
+            }
+
+            if let Ok(mut child) = cmd.spawn() {
+                tokio::time::sleep(std::time::Duration::from_millis(850)).await;
+                if let Ok(None) = child.try_wait() {
+                    *rec_guard = Some(RecordingSession {
+                        child,
+                        target: resolved,
+                        remote_path: String::new(),
+                        local_path: Some(local_mp4),
+                        is_scrcpy: true,
+                    });
+                    return Ok(true);
+                }
+            }
+            let _ = fs::remove_file(&local_mp4);
+        }
+
+        // 2. Fallback to Android screenrecord when scrcpy is unavailable
         let remote_path = "/data/local/tmp/wearsuite_rec.mp4".to_string();
         let adb_bin = Self::resolve_adb_binary();
         let mut args: Vec<String> = Vec::new();
@@ -996,8 +1138,6 @@ impl AdbManager {
 
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         if let Ok(Some(_status)) = child.try_wait() {
-            // Many Galaxy Watch models return Encoder failed (err=-38) on screenrecord;
-            // signal frontend to use universal screencap frame-stream recording instead.
             let _ = self
                 .run_for_target(
                     "Cleanup watch recording",
@@ -1012,6 +1152,8 @@ impl AdbManager {
             child,
             target: resolved,
             remote_path,
+            local_path: None,
+            is_scrcpy: false,
         });
         Ok(true)
     }
@@ -1048,6 +1190,45 @@ impl AdbManager {
         };
 
         let target_ref = session.target.as_deref();
+
+        if session.is_scrcpy {
+            // Stop scrcpy-server on device so scrcpy.exe receives EOF and cleanly finalizes the MP4 moov atom
+            let _ = self
+                .run_for_target(
+                    "Finalize scrcpy recording",
+                    target_ref,
+                    &[
+                        "shell",
+                        "sh",
+                        "-c",
+                        "pkill -f com.genymobile.scrcpy.Server 2>/dev/null || kill $(pgrep -f com.genymobile.scrcpy.Server) 2>/dev/null",
+                    ],
+                )
+                .await;
+
+            let _ = tokio::time::timeout(
+                std::time::Duration::from_millis(4500),
+                session.child.wait(),
+            )
+            .await;
+            let _ = session.child.kill().await;
+
+            let local_path = session.local_path.ok_or_else(|| {
+                DiagnosticReport::from_adb_error("Stop recording", "Missing local recording path.")
+            })?;
+            let size = fs::metadata(&local_path).map(|m| m.len()).unwrap_or(0);
+            if size == 0 {
+                return Err(DiagnosticReport::from_adb_error(
+                    "Stop recording",
+                    "Recording file was empty.",
+                ));
+            }
+            return Ok(RecordingResult {
+                local_path: local_path.to_string_lossy().to_string(),
+                file_size_bytes: size,
+            });
+        }
+
         // Send SIGINT to screenrecord on the watch so it finalizes the MP4 moov atom cleanly
         let _ = self
             .run_for_target(

@@ -306,11 +306,11 @@ export function WatchControls({
       if (!isRecording) {
         setLastRecording(null);
         setRecordingSeconds(0);
-        // When XR One-Eye Crop is enabled, use the canvas pipeline so we can crop SBS stereo to 16:9
-        const nativeOk =
+        const nativeOk = await tauriApi.startRecording(
+          target,
+          selectedDisplayId,
           deviceProfile === 'xr' && cropOneEye
-            ? false
-            : await tauriApi.startRecording(target, selectedDisplayId);
+        );
         if (nativeOk) {
           recordingModeRef.current = 'native';
         } else {
@@ -492,7 +492,9 @@ export function WatchControls({
               )}
             </div>
             <p className="text-xs text-slate-400 mt-1 max-w-xl">
-              Records your device screen with no time limit, saves the video straight to your PC Videos folder, and leaves zero temporary files on the device.
+              Records smooth 30–60 FPS hardware MP4 video via bundled{' '}
+              <code className="text-slate-300">scrcpy</code> directly to your PC Videos folder with
+              no time limit and zero temp files on the device.
             </p>
             {deviceProfile === 'xr' && (
               <label className="mt-2.5 inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">

@@ -379,12 +379,16 @@ export const tauriApi = {
     return invoke<Record<string, string>>('get_installed_versions', { packages, target });
   },
 
-  async startRecording(target?: string, displayId?: string): Promise<boolean> {
+  async startRecording(
+    target?: string,
+    displayId?: string,
+    cropOneEye = true
+  ): Promise<boolean> {
     if (!isTauriRuntime()) {
       await delay(250);
       return false;
     }
-    return invoke<boolean>('start_watch_recording', { target, displayId });
+    return invoke<boolean>('start_watch_recording', { target, displayId, cropOneEye });
   },
 
   async stopRecording(): Promise<RecordingResult> {

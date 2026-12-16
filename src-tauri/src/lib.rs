@@ -291,9 +291,14 @@ async fn start_watch_recording(
     state: State<'_, AdbManager>,
     target: Option<String>,
     display_id: Option<String>,
+    crop_one_eye: Option<bool>,
 ) -> Result<bool, DiagnosticReport> {
     state
-        .start_recording(target.as_deref(), display_id.as_deref())
+        .start_recording(
+            target.as_deref(),
+            display_id.as_deref(),
+            crop_one_eye.unwrap_or(true),
+        )
         .await
 }
 
