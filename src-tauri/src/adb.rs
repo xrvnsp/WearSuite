@@ -98,6 +98,7 @@ struct RecordingSession {
     target: Option<String>,
     remote_path: String,
     local_path: Option<PathBuf>,
+    log_path: Option<PathBuf>,
     is_scrcpy: bool,
 }
 
@@ -1140,69 +1141,102 @@ impl AdbManager {
                     display_id.filter(|s| !s.trim().is_empty() && s.len() <= 3)
                 });
 
-            let mut args: Vec<String> = Vec::new();
-            if let Some(ref t) = resolved {
-                args.push(format!("--serial={t}"));
-            }
-            if let Some(d) = logical_id {
-                args.push(format!("--display-id={d}"));
-            }
-            if let Some(ref c) = crop_arg {
-                args.push(format!("--crop={c}"));
-            }
-            args.extend([
-                "--video-bit-rate=6M".into(),
-                "--max-fps=60".into(),
-                "--no-window".into(),
-                "--no-audio".into(),
-                "--no-control".into(),
-                format!("--record={local_mp4_str}"),
-            ]);
+            let attempt_configs: Vec<(Option<String>, &str, Option<&str>)> = if crop_arg.is_some() {
+                vec![
+                    (crop_arg.clone(), "6M", None),
+                    (None, "4M", Some("1280")),
+                ]
+            } else {
+                vec![
+                    (None, "6M", None),
+                    (None, "4M", Some("1280")),
+                ]
+            };
 
-            let mut cmd = Command::new(&scrcpy_bin);
-            cmd.args(&args);
-            cmd.env("ADB", Self::resolve_adb_binary());
-            if let Some(srv) = server_opt {
-                cmd.env("SCRCPY_SERVER_PATH", srv);
-            }
-            cmd.stdout(std::process::Stdio::piped());
-            cmd.stderr(std::process::Stdio::piped());
+            let log_path = std::env::temp_dir().join(format!("wearsuite_scrcpy_{ts}.log"));
 
-            #[cfg(target_os = "windows")]
-            {
-                const CREATE_NO_WINDOW: u32 = 0x08000000;
-                cmd.creation_flags(CREATE_NO_WINDOW);
-            }
+            for (attempt_crop, bitrate, max_size) in attempt_configs {
+                let _ = fs::remove_file(&local_mp4);
+                let _ = fs::remove_file(&log_path);
 
-            if let Ok(mut child) = cmd.spawn() {
-                // Poll up to 2.2s over Wi-Fi for scrcpy-server push + MediaCodec init
-                let mut exited = false;
-                for _ in 0..11 {
-                    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-                    if let Ok(Some(_)) = child.try_wait() {
-                        exited = true;
-                        break;
-                    }
+                let mut args: Vec<String> = Vec::new();
+                if let Some(ref t) = resolved {
+                    args.push(format!("--serial={t}"));
                 }
-                if !exited {
-                    *rec_guard = Some(RecordingSession {
-                        child,
-                        target: resolved,
-                        remote_path: String::new(),
-                        local_path: Some(local_mp4),
-                        is_scrcpy: true,
-                    });
-                    return Ok(RecordingStartResult {
-                        use_native: true,
-                        engine: "scrcpy".into(),
-                        note: None,
-                    });
-                } else if let Ok(out) = child.wait_with_output().await {
-                    let err_txt = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                    let out_txt = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                    let msg = if err_txt.is_empty() { out_txt } else { err_txt };
-                    if !msg.is_empty() {
-                        scrcpy_err_note = Some(msg);
+                if let Some(d) = logical_id {
+                    args.push(format!("--display-id={d}"));
+                }
+                if let Some(ref c) = attempt_crop {
+                    args.push(format!("--crop={c}"));
+                }
+                if let Some(ms) = max_size {
+                    args.push(format!("--max-size={ms}"));
+                }
+                args.extend([
+                    format!("--video-bit-rate={bitrate}"),
+                    "--no-window".into(),
+                    "--no-audio".into(),
+                    "--no-control".into(),
+                    format!("--record={local_mp4_str}"),
+                ]);
+
+                let stdout_file = fs::File::create(&log_path).ok();
+                let stderr_file = stdout_file.as_ref().and_then(|f| f.try_clone().ok());
+
+                let mut cmd = Command::new(&scrcpy_bin);
+                cmd.args(&args);
+                cmd.env("ADB", Self::resolve_adb_binary());
+                if let Some(srv) = server_opt.as_ref() {
+                    cmd.env("SCRCPY_SERVER_PATH", srv);
+                }
+                if let (Some(out_f), Some(err_f)) = (stdout_file, stderr_file) {
+                    cmd.stdout(std::process::Stdio::from(out_f));
+                    cmd.stderr(std::process::Stdio::from(err_f));
+                }
+
+                #[cfg(target_os = "windows")]
+                {
+                    const CREATE_NO_WINDOW: u32 = 0x08000000;
+                    cmd.creation_flags(CREATE_NO_WINDOW);
+                }
+
+                if let Ok(mut child) = cmd.spawn() {
+                    let mut exited = false;
+                    let mut started_ok = false;
+                    // Poll up to 2.4s over Wi-Fi for scrcpy-server push + MediaCodec init
+                    for _ in 0..12 {
+                        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                        let log_txt = fs::read_to_string(&log_path).unwrap_or_default();
+                        if log_txt.contains("Recording started") {
+                            started_ok = true;
+                            break;
+                        }
+                        if let Ok(Some(_)) = child.try_wait() {
+                            exited = true;
+                            break;
+                        }
+                    }
+
+                    if !exited && (started_ok || child.try_wait().ok().flatten().is_none()) {
+                        *rec_guard = Some(RecordingSession {
+                            child,
+                            target: resolved,
+                            remote_path: String::new(),
+                            local_path: Some(local_mp4),
+                            log_path: Some(log_path),
+                            is_scrcpy: true,
+                        });
+                        return Ok(RecordingStartResult {
+                            use_native: true,
+                            engine: "scrcpy".into(),
+                            note: None,
+                        });
+                    }
+
+                    let _ = child.kill().await;
+                    let log_txt = fs::read_to_string(&log_path).unwrap_or_default().trim().to_string();
+                    if !log_txt.is_empty() {
+                        scrcpy_err_note = Some(log_txt);
                     }
                 }
             }
@@ -1267,6 +1301,7 @@ impl AdbManager {
             target: resolved,
             remote_path,
             local_path: None,
+            log_path: None,
             is_scrcpy: false,
         });
         Ok(RecordingStartResult {
@@ -1310,7 +1345,7 @@ impl AdbManager {
         let target_ref = session.target.as_deref();
 
         if session.is_scrcpy {
-            // Stop scrcpy-server on device so scrcpy.exe receives EOF and cleanly finalizes the MP4 moov atom
+            // Stop scrcpy-server on device via /proc/*/cmdline so scrcpy.exe receives EOF and finalizes the MP4 moov atom
             let _ = self
                 .run_for_target(
                     "Finalize scrcpy recording",
@@ -1319,27 +1354,41 @@ impl AdbManager {
                         "shell",
                         "sh",
                         "-c",
-                        "pkill -f com.genymobile.scrcpy.Server 2>/dev/null || kill $(pgrep -f com.genymobile.scrcpy.Server) 2>/dev/null",
+                        "for p in /proc/[0-9]*; do grep -q scrcpy \"$p/cmdline\" 2>/dev/null && kill -TERM \"${p##*/}\" 2>/dev/null; done; pkill -f scrcpy 2>/dev/null",
                     ],
                 )
                 .await;
 
             let _ = tokio::time::timeout(
-                std::time::Duration::from_millis(4500),
+                std::time::Duration::from_millis(6000),
                 session.child.wait(),
             )
             .await;
             let _ = session.child.kill().await;
+
+            let log_txt = session
+                .log_path
+                .as_ref()
+                .and_then(|p| fs::read_to_string(p).ok())
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+            if let Some(lp) = session.log_path {
+                let _ = fs::remove_file(lp);
+            }
 
             let local_path = session.local_path.ok_or_else(|| {
                 DiagnosticReport::from_adb_error("Stop recording", "Missing local recording path.")
             })?;
             let size = fs::metadata(&local_path).map(|m| m.len()).unwrap_or(0);
             if size == 0 {
-                return Err(DiagnosticReport::from_adb_error(
-                    "Stop recording",
-                    "Recording file was empty.",
-                ));
+                let _ = fs::remove_file(&local_path);
+                let detail = if log_txt.is_empty() {
+                    "scrcpy produced a 0-byte MP4 file (no frames received or encoder exited).".to_string()
+                } else {
+                    format!("scrcpy produced a 0-byte MP4 file.\n\nscrcpy log:\n{log_txt}")
+                };
+                return Err(DiagnosticReport::from_adb_error("Stop recording", &detail));
             }
             return Ok(RecordingResult {
                 local_path: local_path.to_string_lossy().to_string(),
