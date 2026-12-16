@@ -32,6 +32,8 @@ import { WatchControls } from './components/WatchControls';
 import { NotoEmoji } from './components/NotoEmoji';
 import watchMockupImg from './assets/watch-mockup.png';
 
+const PROFILE_KEY = 'wearsuite.deviceProfile';
+const DEVICE_LOST = 'DEVICE_DISCONNECTED';
 const SUPPORTED_EXT_RE = /\.(apk|apkm|xapk|apks)$/i;
 
 export default function App() {
@@ -50,7 +52,10 @@ export default function App() {
   const [liveScreenUrl, setLiveScreenUrl] = useState<string | null>(null);
   const [autoSyncScreen, setAutoSyncScreen] = useState(false);
   const [syncingScreen, setSyncingScreen] = useState(false);
-  const [deviceProfile, setDeviceProfile] = useState<DeviceProfile>('watch');
+  const [deviceProfile, setDeviceProfile] = useState<DeviceProfile>(() =>
+    localStorage.getItem(PROFILE_KEY) === 'xr' ? 'xr' : 'watch'
+  );
+  useEffect(() => localStorage.setItem(PROFILE_KEY, deviceProfile), [deviceProfile]);
   const [displays, setDisplays] = useState<DisplayInfo[]>([]);
   const [selectedDisplayId, setSelectedDisplayId] = useState<string | undefined>(undefined);
 
@@ -135,6 +140,57 @@ export default function App() {
       setAppsLoading(false);
     }
   }, [syncWatchScreen]);
+
+  // Notice when the device drops out, and when it comes back.
+  const deviceTarget = telemetry?.target;
+  const deviceModel = telemetry?.model;
+  const deviceConnected = Boolean(telemetry?.connected);
+  useEffect(() => {
+    if (!deviceTarget || reconnecting) return;
+    let cancelled = false;
+    let missed = 0;
+    const check = async () => {
+      const state = await tauriApi.checkConnection(deviceTarget).catch(() => 'online' as const);
+      if (cancelled) return;
+      if (!deviceConnected) {
+        if (state === 'online') {
+          setDiagnostic((d) => (d?.code === DEVICE_LOST ? null : d));
+          void tauriApi.notify('Device connected again', `${deviceModel} is back.`);
+          await loadWatchData(deviceTarget);
+          return;
+        }
+      } else if (state === 'online') {
+        missed = 0;
+      } else {
+        // Silence can just mean a busy connection, so give it longer than a clear "not there".
+        missed += state === 'gone' ? 3 : 2;
+        if (missed >= 6) {
+          setTelemetry((t) => (t?.target === deviceTarget ? { ...t, connected: false } : t));
+          setDiagnostic({
+            code: DEVICE_LOST,
+            title: `${deviceModel} disconnected`,
+            summary: 'WearSuite lost the connection. If you were recording, the video up to now is saved.',
+            steps: [
+              'Check that the device is switched on and on the same Wi-Fi as this PC.',
+              'Check that Wireless debugging is still on, then press Reconnect.',
+            ],
+            technicalLog: `${deviceTarget}: ${state}`,
+          });
+          void tauriApi.notify(
+            'Device disconnected',
+            `WearSuite lost the connection to ${deviceModel}.`
+          );
+          return;
+        }
+      }
+      timer = window.setTimeout(check, 4000);
+    };
+    let timer = window.setTimeout(check, 4000);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [deviceTarget, deviceModel, deviceConnected, reconnecting, loadWatchData]);
 
   // Auto-reconnect on launch for previously paired watches
   useEffect(() => {
@@ -353,6 +409,7 @@ export default function App() {
       <Sidebar
         activeSection={activeSection}
         onSelect={setActiveSection}
+        deviceProfile={deviceProfile}
         isConnected={Boolean(telemetry?.connected)}
       />
 
@@ -367,7 +424,9 @@ export default function App() {
                 : activeSection === 'install'
                 ? 'Install APK & Split Bundles'
                 : activeSection === 'controls'
-                ? 'Watch Controls'
+                ? deviceProfile === 'xr'
+                  ? 'Neckband Controls'
+                  : 'Watch Controls'
                 : 'Dashboard'}
             </div>
 
@@ -399,6 +458,7 @@ export default function App() {
           </div>
 
           <WatchStatusPill
+            deviceProfile={deviceProfile}
             telemetry={telemetry}
             reconnecting={reconnecting}
             onReconnect={handleReconnect}
@@ -426,6 +486,7 @@ export default function App() {
               <>
                 {showWizard || !telemetry?.connected ? (
                   <OnboardingWizard
+                    deviceProfile={deviceProfile}
                     onConnected={(target) => loadWatchData(target, true)}
                     onError={(report) => setDiagnostic(report)}
                   />
@@ -594,7 +655,11 @@ export default function App() {
                           {telemetry.batteryLevel}%
                         </div>
                         <p className="text-xs text-slate-400 mt-1">
-                          {telemetry.isCharging ? 'Charging on puck' : 'On battery'}
+                          {!telemetry.isCharging
+                            ? 'On battery'
+                            : deviceProfile === 'xr'
+                            ? 'Charging'
+                            : 'Charging on puck'}
                         </p>
                       </div>
 
@@ -677,7 +742,8 @@ export default function App() {
               </div>
             )}
 
-            {activeSection === 'controls' && (
+            {/* Stays loaded in other sections so a running recording is not lost. */}
+            <div hidden={activeSection !== 'controls'}>
               <WatchControls
                 target={telemetry?.target}
                 model={telemetry?.model}
@@ -691,7 +757,7 @@ export default function App() {
                 onPushMedia={handleBrowseMedia}
                 onError={(report) => setDiagnostic(report)}
               />
-            )}
+            </div>
           </div>
         </main>
       </div>

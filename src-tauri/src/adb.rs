@@ -99,6 +99,16 @@ pub enum DisplayKind {
     AppWindow,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DeviceConnection {
+    Online,
+    /// adb has lost it.
+    Gone,
+    /// Still listed by adb but silent: out of Wi-Fi range, asleep, or just very busy.
+    NoAnswer,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecordingStartResult {
@@ -279,6 +289,34 @@ impl AdbManager {
         let mut active = self.active_target.lock().await;
         *active = None;
         res
+    }
+
+    /// Runs adb for at most five seconds without waiting for other adb work, which hangs when a device
+    /// vanishes. None means it did not finish in time.
+    async fn run_adb_now(args: &[&str]) -> Option<std::io::Result<std::process::Output>> {
+        let mut cmd = Command::new(Self::resolve_adb_binary());
+        cmd.args(args);
+        cmd.kill_on_drop(true);
+        #[cfg(target_os = "windows")]
+        {
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        tokio::time::timeout(std::time::Duration::from_secs(5), cmd.output())
+            .await
+            .ok()
+    }
+
+    /// Whether the device still answers. A device that left the Wi-Fi can stay "connected" in adb for
+    /// minutes, so this asks it something.
+    pub async fn check_connection(&self, target: &str) -> DeviceConnection {
+        match Self::run_adb_now(&["-s", target, "shell", "echo", "ok"]).await {
+            Some(Ok(out)) if out.status.success() && out.stdout.starts_with(b"ok") => {
+                DeviceConnection::Online
+            }
+            Some(_) => DeviceConnection::Gone,
+            None => DeviceConnection::NoAnswer,
+        }
     }
 
     pub async fn get_telemetry(
@@ -1616,16 +1654,19 @@ impl AdbManager {
             // Pass the stop pipeline as a single `adb shell` argument (without nested `sh -c`,
             // which adb joins unquoted and truncates at the first space) so scrcpy-server
             // terminates cleanly, sends EOF, and scrcpy.exe writes the MP4 `moov` atom.
-            let _ = self
-                .run_for_target(
+            // A device that dropped off the Wi-Fi never answers, so do not wait for it forever.
+            let _ = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                self.run_for_target(
                     "Finalize scrcpy recording",
                     target_ref,
                     &[
                         "shell",
                         "ps -A -o PID,ARGS | while read pid args; do case \"$args\" in *com.genymobile.scrcpy*) kill -TERM \"$pid\" 2>/dev/null;; esac; done",
                     ],
-                )
-                .await;
+                ),
+            )
+            .await;
 
             let waited = tokio::time::timeout(
                 std::time::Duration::from_millis(8000),
@@ -1633,7 +1674,22 @@ impl AdbManager {
             )
             .await;
             if waited.is_err() {
-                kill_process_tree(&mut session.child).await;
+                // Closing adb's connection makes scrcpy finish the file. Killing it would ruin the video.
+                let wireless = target_ref.filter(|t| t.contains(':'));
+                if let Some(t) = wireless {
+                    Self::run_adb_now(&["disconnect", t]).await;
+                }
+                let finished = tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    session.child.wait(),
+                )
+                .await;
+                if finished.is_err() {
+                    kill_process_tree(&mut session.child).await;
+                }
+                if let Some(t) = wireless {
+                    Self::run_adb_now(&["connect", t]).await;
+                }
             }
 
             let log_txt = session

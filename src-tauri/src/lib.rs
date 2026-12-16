@@ -1,17 +1,18 @@
 mod adb;
+mod detear;
 mod diagnostics;
 mod mdns;
 mod oem_updates;
 
 use adb::{
-    AdbManager, ApkMetadata, DisplayInfo, RecordingResult, RecordingStartResult, RemovedSystemApp,
+    AdbManager, ApkMetadata, DeviceConnection, DisplayInfo, RecordingResult, RecordingStartResult, RemovedSystemApp,
     SavedWatchProfile, WatchApp, WatchTelemetry, WatchTweaks,
 };
 use diagnostics::DiagnosticReport;
 use mdns::DiscoveredWatch;
 use std::fs;
 use std::time::UNIX_EPOCH;
-use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_shell::ShellExt;
 
 #[tauri::command]
@@ -311,6 +312,42 @@ async fn stop_watch_recording(
     state.stop_recording().await
 }
 
+/// Saves a tear-free copy of a glasses recording at about 30 fps next to it. The original is kept.
+#[tauri::command]
+async fn remove_recording_tearing(
+    app: tauri::AppHandle,
+    path: String,
+) -> Result<RecordingResult, DiagnosticReport> {
+    let input = std::path::PathBuf::from(path);
+    let stem = input.file_stem().unwrap_or_default().to_string_lossy().to_string();
+    let output = input.with_file_name(format!("{stem}-30fps.mp4"));
+    let saved = output.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let last = std::cell::Cell::new(u32::MAX);
+        detear::remove_tearing(&input, &output, &|percent| {
+            if last.replace(percent) != percent {
+                let _ = app.emit("tear-removal-progress", percent);
+            }
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|r| r)
+    .map_err(|e| DiagnosticReport::from_adb_error("Remove tearing", &e))?;
+    Ok(RecordingResult {
+        file_size_bytes: fs::metadata(&saved).map(|m| m.len()).unwrap_or(0),
+        local_path: saved.to_string_lossy().to_string(),
+    })
+}
+
+#[tauri::command]
+async fn check_device_connection(
+    state: State<'_, AdbManager>,
+    target: String,
+) -> Result<DeviceConnection, ()> {
+    Ok(state.check_connection(&target).await)
+}
+
 #[tauri::command]
 async fn save_recording_file(
     data: Vec<u8>,
@@ -441,6 +478,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_notification::init())
         .manage(AdbManager::new())
         .invoke_handler(tauri::generate_handler![
             scan_watches,
@@ -475,6 +513,8 @@ pub fn run() {
             start_watch_recording,
             stop_watch_recording,
             save_recording_file,
+            remove_recording_tearing,
+            check_device_connection,
             get_pc_wifi_ssid,
         ])
         .build(tauri::generate_context!())

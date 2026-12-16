@@ -1,7 +1,8 @@
 import { Battery, BatteryCharging, RefreshCw, Unplug, WifiOff } from 'lucide-react';
-import type { WatchTelemetry } from '../types';
+import type { DeviceProfile, WatchTelemetry } from '../types';
 
 interface WatchStatusPillProps {
+  deviceProfile: DeviceProfile;
   telemetry: WatchTelemetry | null;
   reconnecting: boolean;
   onReconnect: () => void;
@@ -10,6 +11,7 @@ interface WatchStatusPillProps {
 }
 
 export function WatchStatusPill({
+  deviceProfile,
   telemetry,
   reconnecting,
   onReconnect,
@@ -17,17 +19,27 @@ export function WatchStatusPill({
   onStartPairing,
 }: WatchStatusPillProps) {
   if (!telemetry || !telemetry.connected) {
+    const device = deviceProfile === 'xr' ? 'Neckband' : 'Watch';
     return (
       <div className="flex items-center gap-3 rounded-full bg-[#151922] border border-[#252c3b] px-4 py-2">
         <span className="flex items-center gap-2 text-xs font-medium text-slate-400">
           <WifiOff className="w-3.5 h-3.5 text-amber-400" />
-          Watch Disconnected
+          {device} Disconnected
         </span>
+        {telemetry && (
+          <button
+            onClick={onReconnect}
+            disabled={reconnecting}
+            className="text-xs font-medium px-3 py-1 rounded-full bg-[#1c222e] hover:bg-[#252c3b] text-slate-200 transition-colors disabled:opacity-50"
+          >
+            {reconnecting ? 'Reconnecting...' : 'Reconnect'}
+          </button>
+        )}
         <button
           onClick={onStartPairing}
           className="text-xs font-medium px-3 py-1 rounded-full bg-[#0381fe] hover:bg-[#1a8eff] text-white transition-colors"
         >
-          Connect Watch
+          Connect {device}
         </button>
       </div>
     );

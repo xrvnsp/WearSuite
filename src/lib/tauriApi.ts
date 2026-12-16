@@ -1,5 +1,12 @@
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import {
+  isPermissionGranted,
+  requestPermission,
+  sendNotification,
+} from '@tauri-apps/plugin-notification';
 import type {
+  DeviceConnection,
   ApkMetadata,
   DiagnosticReport,
   DiscoveredWatch,
@@ -396,6 +403,43 @@ export const tauriApi = {
       scrcpyDisplayId,
       cropOneEye,
     });
+  },
+
+  /** Saves a tear-free copy at about 30 fps next to the recording, which is kept. */
+  async removeRecordingTearing(
+    path: string,
+    onProgress: (percent: number) => void
+  ): Promise<RecordingResult> {
+    if (!isTauriRuntime()) {
+      for (const percent of [20, 60, 100]) {
+        await delay(400);
+        onProgress(percent);
+      }
+      return { localPath: path.replace(/\.mp4$/, '-30fps.mp4'), fileSizeBytes: 3_100_000 };
+    }
+    const stopListening = await listen<number>('tear-removal-progress', (e) => onProgress(e.payload));
+    try {
+      return await invoke<RecordingResult>('remove_recording_tearing', { path });
+    } finally {
+      stopListening();
+    }
+  },
+
+  async checkConnection(target: string): Promise<DeviceConnection> {
+    if (!isTauriRuntime()) return 'online';
+    return invoke<DeviceConnection>('check_device_connection', { target });
+  },
+
+  /** Shows a Windows notification, for when WearSuite is not in front. */
+  async notify(title: string, body: string): Promise<void> {
+    if (!isTauriRuntime()) return;
+    try {
+      if ((await isPermissionGranted()) || (await requestPermission()) === 'granted') {
+        sendNotification({ title, body });
+      }
+    } catch {
+      // The message is also shown inside the app.
+    }
   },
 
   async stopRecording(): Promise<RecordingResult> {

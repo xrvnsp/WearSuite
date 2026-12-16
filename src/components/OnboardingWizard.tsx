@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, Radar, RefreshCw, Watch, Wifi } from 'lucide-react';
-import type { DiagnosticReport, DiscoveredWatch, OnboardingStep } from '../types';
+import { ArrowLeft, ArrowRight, Glasses, Radar, RefreshCw, Watch, Wifi } from 'lucide-react';
+import type { DeviceProfile, DiagnosticReport, DiscoveredWatch, OnboardingStep } from '../types';
 import { normalizeDiagnosticError, tauriApi } from '../lib/tauriApi';
 import { CircularWatchPreview } from './CircularWatchPreview';
+import { NeckbandPreview } from './NeckbandPreview';
 import { NotoEmoji } from './NotoEmoji';
 
 interface OnboardingWizardProps {
+  deviceProfile: DeviceProfile;
   onConnected: (target: string) => void;
   onError: (report: DiagnosticReport) => void;
 }
@@ -18,7 +20,9 @@ const STEP_LABELS: { step: OnboardingStep; title: string }[] = [
   { step: 5, title: 'Ready' },
 ];
 
-export function OnboardingWizard({ onConnected, onError }: OnboardingWizardProps) {
+export function OnboardingWizard({ deviceProfile, onConnected, onError }: OnboardingWizardProps) {
+  const isXr = deviceProfile === 'xr';
+  const device = isXr ? 'neckband' : 'watch';
   const [step, setStep] = useState<OnboardingStep>(1);
   const [scanning, setScanning] = useState(false);
   const [watches, setWatches] = useState<DiscoveredWatch[]>([]);
@@ -206,7 +210,7 @@ export function OnboardingWizard({ onConnected, onError }: OnboardingWizardProps
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 pt-7 items-center">
         <div className="lg:col-span-5 flex justify-center py-2">
-          <CircularWatchPreview step={step} />
+          {isXr ? <NeckbandPreview step={step} /> : <CircularWatchPreview step={step} />}
         </div>
 
         <div className="lg:col-span-7 space-y-5">
@@ -218,11 +222,15 @@ export function OnboardingWizard({ onConnected, onError }: OnboardingWizardProps
                 </span>
                 <h2 className="text-2xl font-bold text-white mt-1">Enable Developer Options</h2>
                 <p className="text-sm text-slate-300 mt-2 leading-relaxed">
-                  On your Galaxy Watch, open{' '}
+                  On your {isXr ? 'neckband' : 'Galaxy Watch'}, open{' '}
                   <span className="text-white font-medium">
-                    Settings → About watch → Software information
+                    {isXr ? 'Settings → About' : 'Settings → About watch → Software information'}
                   </span>{' '}
-                  and tap <span className="text-white font-medium">Software version</span> 7 times
+                  and tap{' '}
+                  <span className="text-white font-medium">
+                    {isXr ? 'Build number' : 'Software version'}
+                  </span>{' '}
+                  7 times
                   in a row until you see &ldquo;Developer mode turned on&rdquo;.
                 </p>
               </div>
@@ -251,7 +259,7 @@ export function OnboardingWizard({ onConnected, onError }: OnboardingWizardProps
                       1
                     </span>
                     <span>
-                      Keep your watch and PC on the <strong className="text-white">same Wi-Fi network</strong>.
+                      Keep your {device} and PC on the <strong className="text-white">same Wi-Fi network</strong>.
                     </span>
                   </li>
                   <li className="flex items-start gap-2.5">
@@ -259,7 +267,15 @@ export function OnboardingWizard({ onConnected, onError }: OnboardingWizardProps
                       2
                     </span>
                     <span>
-                      Set watch Wi-Fi to <strong className="text-white">Always On</strong> so it doesn&apos;t sleep mid-transfer.
+                      {isXr ? (
+                        <>
+                          Keep the glasses <strong className="text-white">on and awake</strong> while connecting.
+                        </>
+                      ) : (
+                        <>
+                          Set watch Wi-Fi to <strong className="text-white">Always On</strong> so it doesn&apos;t sleep mid-transfer.
+                        </>
+                      )}
                     </span>
                   </li>
                   <li className="flex items-start gap-2.5">
@@ -282,14 +298,14 @@ export function OnboardingWizard({ onConnected, onError }: OnboardingWizardProps
                           PC is connected to Wi-Fi:{' '}
                           <strong className="text-white font-semibold">{pcWifiSsid}</strong>
                           <span className="block text-[11px] text-slate-400 mt-0.5">
-                            Make sure your watch is on this exact Wi-Fi network.
+                            Make sure your {device} is on this exact Wi-Fi network.
                           </span>
                         </span>
                       ) : (
                         <span className="text-slate-300">
                           PC is not on Wi-Fi (likely Ethernet).{' '}
                           <span className="block text-[11px] text-slate-400 mt-0.5">
-                            Ensure your watch is connected to the same local router.
+                            Ensure your {device} is connected to the same local router.
                           </span>
                         </span>
                       )}
@@ -336,10 +352,10 @@ export function OnboardingWizard({ onConnected, onError }: OnboardingWizardProps
                     {pcWifiSsid ? (
                       <>
                         Scanning on <strong className="text-slate-200">{pcWifiSsid}</strong>. Click a
-                        discovered watch below, or enter IP:Port manually.
+                        discovered {device} below, or enter IP:Port manually.
                       </>
                     ) : (
-                      'Click a discovered watch below, or switch to manual IP:Port if multicast is blocked.'
+                      `Click a discovered ${device} below, or switch to manual IP:Port if multicast is blocked.`
                     )}
                   </p>
                 </div>
@@ -357,13 +373,13 @@ export function OnboardingWizard({ onConnected, onError }: OnboardingWizardProps
                 {scanning && watches.length === 0 && (
                   <div className="p-6 rounded-2xl bg-[#0e1118] border border-[#252c3b] flex items-center justify-center gap-3 text-sm text-slate-400">
                     <Radar className="w-5 h-5 text-[#0381fe] animate-spin" />
-                    Listening for Wear OS Wireless Debugging broadcasts...
+                    Listening for {isXr ? 'neckband' : 'Wear OS'} Wireless Debugging broadcasts...
                   </div>
                 )}
 
                 {!scanning && watches.length === 0 && (
                   <div className="p-5 rounded-2xl bg-[#0e1118] border border-[#252c3b] text-sm text-slate-400">
-                    No watches detected via mDNS yet. Open <strong className="text-slate-200">Wireless debugging</strong> on your watch and click Rescan, or use Manual IP:Port below.
+                    No {isXr ? 'neckbands' : 'watches'} detected via mDNS yet. Open <strong className="text-slate-200">Wireless debugging</strong> on your {device} and click Rescan, or use Manual IP:Port below.
                   </div>
                 )}
 
@@ -374,7 +390,7 @@ export function OnboardingWizard({ onConnected, onError }: OnboardingWizardProps
                   >
                     <div className="flex items-center gap-3 min-w-0 flex-1">
                       <div className="w-10 h-10 rounded-2xl bg-[#0381fe]/15 text-[#0381fe] flex items-center justify-center shrink-0">
-                        <Watch className="w-5 h-5" />
+                        {isXr ? <Glasses className="w-5 h-5" /> : <Watch className="w-5 h-5" />}
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
@@ -426,7 +442,7 @@ export function OnboardingWizard({ onConnected, onError }: OnboardingWizardProps
                   onClick={() => setManualMode((v) => !v)}
                   className="text-xs font-medium text-slate-400 hover:text-slate-200 underline underline-offset-4"
                 >
-                  {manualMode ? 'Hide manual IP:Port entry' : 'Can’t see your watch? Enter IP:Port manually'}
+                  {manualMode ? 'Hide manual IP:Port entry' : `Can’t see your ${device}? Enter IP:Port manually`}
                 </button>
 
                 {manualMode && (
@@ -434,7 +450,7 @@ export function OnboardingWizard({ onConnected, onError }: OnboardingWizardProps
                     <div className="grid grid-cols-3 gap-3">
                       <input
                         type="text"
-                        placeholder="Watch IP (e.g. 192.168.1.42)"
+                        placeholder={`${isXr ? 'Neckband' : 'Watch'} IP (e.g. 192.168.1.42)`}
                         value={manualIp}
                         onChange={(e) => setManualIp(e.target.value)}
                         className="col-span-2 px-3 py-2 rounded-xl bg-[#151922] border border-[#252c3b] text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#0381fe]"
@@ -553,9 +569,9 @@ export function OnboardingWizard({ onConnected, onError }: OnboardingWizardProps
               <div className="w-12 h-12 rounded-2xl bg-emerald-500/20 flex items-center justify-center">
                 <NotoEmoji code="1f389" fallback="🎉" size={30} />
               </div>
-              <h2 className="text-2xl font-bold text-white">Watch Connected!</h2>
+              <h2 className="text-2xl font-bold text-white">{isXr ? 'Neckband' : 'Watch'} Connected!</h2>
               <p className="text-sm text-slate-300">
-                Wireless debugging session is active. Loading your watch dashboard...
+                Wireless debugging session is active. Loading your {device} dashboard...
               </p>
             </div>
           )}

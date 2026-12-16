@@ -26,6 +26,7 @@ import type {
   DeviceProfile,
   DiagnosticReport,
   DisplayInfo,
+  RecordingFps,
   RecordingResult,
   WatchTweaks,
 } from '../types';
@@ -47,6 +48,8 @@ interface WatchControlsProps {
   onPushMedia: () => void;
   onError: (report: DiagnosticReport) => void;
 }
+
+const FPS_KEY = 'wearsuite.recordingFps';
 
 const GLASSES_ASLEEP: DiagnosticReport = {
   code: 'GLASSES_ASLEEP',
@@ -82,6 +85,11 @@ export function WatchControls({
   const [recordingBusy, setRecordingBusy] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [lastRecording, setLastRecording] = useState<RecordingResult | null>(null);
+  const [tearFreeCopy, setTearFreeCopy] = useState<RecordingResult | null>(null);
+  const [tearProgress, setTearProgress] = useState<number | null>(null);
+  const [recordingFps, setRecordingFps] = useState<RecordingFps>(() =>
+    localStorage.getItem(FPS_KEY) === '30' ? 30 : 60
+  );
   const [cropOneEye, setCropOneEye] = useState(true);
   const [recordingEngine, setRecordingEngine] = useState<string | null>(null);
   const [recordingNote, setRecordingNote] = useState<string | null>(null);
@@ -325,6 +333,7 @@ export function WatchControls({
     try {
       if (!isRecording) {
         setLastRecording(null);
+        setTearFreeCopy(null);
         setRecordingNote(null);
         setRecordingError(null);
         setRecordingEngine(null);
@@ -363,6 +372,17 @@ export function WatchControls({
             : await stopFallbackRecorder();
         setIsRecording(false);
         setLastRecording(res);
+        if (deviceProfile === 'xr' && recordingFps === 30 && res.localPath.endsWith('.mp4')) {
+          setTearProgress(0);
+          try {
+            setTearFreeCopy(await tauriApi.removeRecordingTearing(res.localPath, setTearProgress));
+          } catch (err) {
+            const { technicalLog } = normalizeDiagnosticError(err);
+            setRecordingError(`The 60 fps video is saved, but the 30 fps copy failed.\n${technicalLog}`);
+          } finally {
+            setTearProgress(null);
+          }
+        }
       }
     } catch (err) {
       fallbackActiveRef.current = false;
@@ -374,6 +394,11 @@ export function WatchControls({
       setRecordingBusy(false);
     }
   };
+
+  // If the device drops out mid-recording, save what was recorded so far.
+  useEffect(() => {
+    if (!isConnected && isRecording && !recordingBusy) void handleToggleRecording();
+  }, [isConnected, isRecording, recordingBusy]);
 
   const formatDuration = (secs: number) => {
     const mins = Math.floor(secs / 60)
@@ -523,7 +548,9 @@ export function WatchControls({
           </div>
           <div>
             <div className="flex items-center gap-2.5">
-              <h3 className="text-base font-bold text-white">Watch Screen Recording</h3>
+              <h3 className="text-base font-bold text-white">
+                {deviceProfile === 'xr' ? 'Glasses Recording' : 'Watch Screen Recording'}
+              </h3>
               {isRecording && (
                 <span className="inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-rose-500/20 text-rose-400">
                   <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping" />
@@ -559,17 +586,52 @@ export function WatchControls({
                 <span>Crop One Eye (16:9 single-eye video for SBS stereo XR displays)</span>
               </label>
             )}
+            {deviceProfile === 'xr' && (
+              <div className="mt-2.5 flex flex-wrap items-center gap-2.5 text-xs text-slate-300">
+                <div className="inline-flex items-center p-0.5 rounded-xl bg-[#0e1118] border border-[#252c3b]">
+                  {([60, 30] as const).map((fps) => (
+                    <button
+                      key={fps}
+                      disabled={isRecording || recordingBusy}
+                      onClick={() => {
+                        setRecordingFps(fps);
+                        localStorage.setItem(FPS_KEY, String(fps));
+                      }}
+                      aria-pressed={recordingFps === fps}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors disabled:opacity-60 ${
+                        recordingFps === fps
+                          ? 'bg-[#0381fe] text-white'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {fps} fps
+                    </button>
+                  ))}
+                </div>
+                <span className="text-slate-400">
+                  {recordingFps === 60
+                    ? 'Smoothest, but fast head turns can show tearing.'
+                    : 'No tearing. Takes about half the video’s length to finish after you stop.'}
+                </span>
+              </div>
+            )}
             {lastRecording && (
               <p className="text-xs text-emerald-400 mt-2 font-mono break-all">
                 Saved ({(lastRecording.fileSizeBytes / (1000 * 1000)).toFixed(1)} MB):{' '}
                 {lastRecording.localPath}
               </p>
             )}
+            {tearFreeCopy && (
+              <p className="text-xs text-emerald-400 mt-1 font-mono break-all">
+                Saved without tearing ({(tearFreeCopy.fileSizeBytes / (1000 * 1000)).toFixed(1)} MB):{' '}
+                {tearFreeCopy.localPath}
+              </p>
+            )}
           </div>
         </div>
 
         <button
-          disabled={!isConnected || recordingBusy}
+          disabled={(!isConnected && !isRecording) || recordingBusy}
           onClick={handleToggleRecording}
           className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl text-xs font-semibold transition-colors disabled:opacity-40 ${
             isRecording
@@ -585,7 +647,11 @@ export function WatchControls({
           ) : (
             <>
               <Circle className="w-3.5 h-3.5 fill-rose-400 text-rose-400" />
-              {recordingBusy ? 'Starting...' : 'Start Recording'}
+              {tearProgress !== null
+                ? `Removing tearing… ${tearProgress}%`
+                : recordingBusy
+                ? 'Starting...'
+                : 'Start Recording'}
             </>
           )}
         </button>

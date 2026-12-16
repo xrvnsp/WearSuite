@@ -12,6 +12,12 @@ export interface DisplayInfo {
   kind: DisplayKind;
 }
 
+/** `gone`: adb lost it. `noAnswer`: still listed but silent (out of range, asleep or busy). */
+export type DeviceConnection = 'online' | 'gone' | 'noAnswer';
+
+/** 30 also removes tearing, which takes a while after the recording stops. */
+export type RecordingFps = 60 | 30;
+
 export interface RecordingStartResult {
   useNative: boolean;
   engine: string;
