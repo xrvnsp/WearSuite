@@ -4,7 +4,14 @@ export type DeviceProfile = 'watch' | 'xr';
 
 export interface DisplayInfo {
   id: string;
+  scrcpyId: string;
   label: string;
+}
+
+export interface RecordingStartResult {
+  useNative: boolean;
+  engine: string;
+  note?: string | null;
 }
 
 export type OnboardingStep = 1 | 2 | 3 | 4 | 5;

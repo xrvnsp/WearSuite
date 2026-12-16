@@ -5,6 +5,7 @@ import type {
   DiscoveredWatch,
   DisplayInfo,
   RecordingResult,
+  RecordingStartResult,
   RemovedSystemApp,
   SavedWatchProfile,
   WatchApp,
@@ -293,8 +294,8 @@ export const tauriApi = {
   async getDisplays(target?: string): Promise<DisplayInfo[]> {
     if (!isTauriRuntime()) {
       return [
-        { id: '0', label: 'Display 0 (Primary)' },
-        { id: '2', label: 'Display 1 (XR / External)' },
+        { id: '0', scrcpyId: '0', label: 'Display 0 (Primary)' },
+        { id: '2', scrcpyId: '2', label: 'Display 2 (XR / External) (3840x1080)' },
       ];
     }
     return invoke<DisplayInfo[]>('get_device_displays', { target });
@@ -382,13 +383,19 @@ export const tauriApi = {
   async startRecording(
     target?: string,
     displayId?: string,
+    scrcpyDisplayId?: string,
     cropOneEye = true
-  ): Promise<boolean> {
+  ): Promise<RecordingStartResult> {
     if (!isTauriRuntime()) {
       await delay(250);
-      return false;
+      return { useNative: false, engine: 'webm', note: 'Browser mock mode' };
     }
-    return invoke<boolean>('start_watch_recording', { target, displayId, cropOneEye });
+    return invoke<RecordingStartResult>('start_watch_recording', {
+      target,
+      displayId,
+      scrcpyDisplayId,
+      cropOneEye,
+    });
   },
 
   async stopRecording(): Promise<RecordingResult> {

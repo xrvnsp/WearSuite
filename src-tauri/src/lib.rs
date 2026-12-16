@@ -4,8 +4,8 @@ mod mdns;
 mod oem_updates;
 
 use adb::{
-    AdbManager, ApkMetadata, DisplayInfo, RecordingResult, RemovedSystemApp, SavedWatchProfile,
-    WatchApp, WatchTelemetry, WatchTweaks,
+    AdbManager, ApkMetadata, DisplayInfo, RecordingResult, RecordingStartResult, RemovedSystemApp,
+    SavedWatchProfile, WatchApp, WatchTelemetry, WatchTweaks,
 };
 use diagnostics::DiagnosticReport;
 use mdns::DiscoveredWatch;
@@ -291,12 +291,14 @@ async fn start_watch_recording(
     state: State<'_, AdbManager>,
     target: Option<String>,
     display_id: Option<String>,
+    scrcpy_display_id: Option<String>,
     crop_one_eye: Option<bool>,
-) -> Result<bool, DiagnosticReport> {
+) -> Result<RecordingStartResult, DiagnosticReport> {
     state
         .start_recording(
             target.as_deref(),
             display_id.as_deref(),
+            scrcpy_display_id.as_deref(),
             crop_one_eye.unwrap_or(true),
         )
         .await
@@ -475,6 +477,11 @@ pub fn run() {
             save_recording_file,
             get_pc_wifi_ssid,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running WearSuite");
+        .build(tauri::generate_context!())
+        .expect("error while building WearSuite")
+        .run(|_app, event| {
+            if let tauri::RunEvent::Exit = event {
+                AdbManager::shutdown_adb();
+            }
+        });
 }

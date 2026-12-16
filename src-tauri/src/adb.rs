@@ -81,7 +81,16 @@ pub struct RecordingResult {
 #[serde(rename_all = "camelCase")]
 pub struct DisplayInfo {
     pub id: String,
+    pub scrcpy_id: String,
     pub label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordingStartResult {
+    pub use_native: bool,
+    pub engine: String,
+    pub note: Option<String>,
 }
 
 struct RecordingSession {
@@ -680,13 +689,24 @@ impl AdbManager {
         .await
     }
 
+    pub fn shutdown_adb() {
+        let adb_bin = Self::resolve_adb_binary();
+        let mut cmd = std::process::Command::new(&adb_bin);
+        cmd.arg("kill-server");
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let _ = cmd.output();
+    }
+
     pub async fn get_displays(
         &self,
         target: Option<&str>,
     ) -> Result<Vec<DisplayInfo>, DiagnosticReport> {
-        let mut displays: Vec<DisplayInfo> = Vec::new();
-
-        // Try `dumpsys SurfaceFlinger --display-id` first (lists exact physical/virtual display IDs for screencap -d)
+        let mut sf_ids: Vec<String> = Vec::new();
         if let Ok(sf_out) = self
             .run_for_target(
                 "List displays",
@@ -699,26 +719,61 @@ impl AdbManager {
                 let trimmed = line.trim();
                 if let Some(rest) = trimmed.strip_prefix("Display ") {
                     let id_part = rest.split_whitespace().next().unwrap_or("");
-                    if !id_part.is_empty() && id_part.chars().all(|c| c.is_ascii_digit()) {
-                        let idx = displays.len();
-                        let label = if idx == 0 {
-                            format!("Display {idx} (Primary)")
-                        } else {
-                            format!("Display {idx} (XR / External)")
-                        };
-                        if !displays.iter().any(|d| d.id == id_part) {
-                            displays.push(DisplayInfo {
-                                id: id_part.to_string(),
-                                label,
-                            });
+                    if !id_part.is_empty()
+                        && id_part.chars().all(|c| c.is_ascii_digit())
+                        && !sf_ids.iter().any(|x| x == id_part)
+                    {
+                        sf_ids.push(id_part.to_string());
+                    }
+                }
+            }
+        }
+
+        // Query logical DisplayManager IDs via `scrcpy --list-displays` (required by `scrcpy --display-id=`)
+        let mut scrcpy_entries: Vec<(String, String)> = Vec::new();
+        if let Some((scrcpy_bin, server_opt)) = Self::resolve_scrcpy_binary() {
+            let mut args = vec!["--list-displays".to_string()];
+            if let Some(t) = target.filter(|s| !s.trim().is_empty()) {
+                args.insert(0, format!("--serial={t}"));
+            } else if let Some(t) = self.active_target.lock().await.clone() {
+                args.insert(0, format!("--serial={t}"));
+            }
+
+            let mut cmd = Command::new(&scrcpy_bin);
+            cmd.args(&args);
+            cmd.env("ADB", Self::resolve_adb_binary());
+            if let Some(srv) = server_opt {
+                cmd.env("SCRCPY_SERVER_PATH", srv);
+            }
+            #[cfg(target_os = "windows")]
+            {
+                const CREATE_NO_WINDOW: u32 = 0x08000000;
+                cmd.creation_flags(CREATE_NO_WINDOW);
+            }
+            if let Ok(out) = cmd.output().await {
+                let combined = format!(
+                    "{}\n{}",
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                for line in combined.lines() {
+                    let trimmed = line.trim();
+                    if let Some(rest) = trimmed.strip_prefix("--display-id=") {
+                        let mut parts = rest.split_whitespace();
+                        let id_part = parts.next().unwrap_or("").trim();
+                        if !id_part.is_empty() && id_part.chars().all(|c| c.is_ascii_digit()) {
+                            let res_hint = parts.collect::<Vec<_>>().join(" ");
+                            if !scrcpy_entries.iter().any(|(id, _)| id == id_part) {
+                                scrcpy_entries.push((id_part.to_string(), res_hint));
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Fallback to `cmd display get-displays` if SurfaceFlinger --display-id returned nothing
-        if displays.is_empty() {
+        // Fallback logical IDs via `cmd display get-displays`
+        if scrcpy_entries.is_empty() {
             if let Ok(cmd_out) = self
                 .run_for_target("List displays", target, &["shell", "cmd", "display", "get-displays"])
                 .await
@@ -727,27 +782,50 @@ impl AdbManager {
                     let trimmed = line.trim();
                     if let Some(rest) = trimmed.strip_prefix("Display id ") {
                         let id_part = rest.split(':').next().unwrap_or("").trim();
-                        if !id_part.is_empty() && id_part.chars().all(|c| c.is_ascii_digit()) {
-                            let label = if id_part == "0" {
-                                "Display 0 (Primary)".to_string()
-                            } else {
-                                format!("Display {id_part} (XR / External)")
-                            };
-                            if !displays.iter().any(|d| d.id == id_part) {
-                                displays.push(DisplayInfo {
-                                    id: id_part.to_string(),
-                                    label,
-                                });
-                            }
+                        if !id_part.is_empty()
+                            && id_part.chars().all(|c| c.is_ascii_digit())
+                            && !scrcpy_entries.iter().any(|(id, _)| id == id_part)
+                        {
+                            scrcpy_entries.push((id_part.to_string(), String::new()));
                         }
                     }
                 }
             }
         }
 
+        let mut displays: Vec<DisplayInfo> = Vec::new();
+        let count = scrcpy_entries.len().max(sf_ids.len());
+        for i in 0..count {
+            let logical = scrcpy_entries
+                .get(i)
+                .map(|(id, _)| id.clone())
+                .unwrap_or_else(|| i.to_string());
+            let res_hint = scrcpy_entries
+                .get(i)
+                .map(|(_, r)| r.as_str())
+                .unwrap_or("");
+            let physical = sf_ids.get(i).cloned().unwrap_or_else(|| logical.clone());
+            let base_label = if i == 0 {
+                format!("Display {logical} (Primary)")
+            } else {
+                format!("Display {logical} (XR / External)")
+            };
+            let label = if res_hint.is_empty() {
+                base_label
+            } else {
+                format!("{base_label} {res_hint}")
+            };
+            displays.push(DisplayInfo {
+                id: physical,
+                scrcpy_id: logical,
+                label,
+            });
+        }
+
         if displays.is_empty() {
             displays.push(DisplayInfo {
                 id: "0".to_string(),
+                scrcpy_id: "0".to_string(),
                 label: "Display 0 (Default)".to_string(),
             });
         }
@@ -1004,8 +1082,9 @@ impl AdbManager {
         &self,
         target: Option<&str>,
         display_id: Option<&str>,
+        scrcpy_display_id: Option<&str>,
         crop_one_eye: bool,
-    ) -> Result<bool, DiagnosticReport> {
+    ) -> Result<RecordingStartResult, DiagnosticReport> {
         let mut rec_guard = self.recording.lock().await;
         if rec_guard.is_some() {
             return Err(DiagnosticReport::from_adb_error(
@@ -1039,6 +1118,8 @@ impl AdbManager {
         let local_mp4 = out_dir.join(format!("wearsuite-recording-{ts}.mp4"));
         let local_mp4_str = local_mp4.to_string_lossy().to_string();
 
+        let mut scrcpy_err_note: Option<String> = None;
+
         // 1. Prefer bundled scrcpy for true 30-60 FPS hardware MP4 recording + native SBS crop
         if let Some((scrcpy_bin, server_opt)) = Self::resolve_scrcpy_binary() {
             let mut crop_arg: Option<String> = None;
@@ -1053,17 +1134,25 @@ impl AdbManager {
                 }
             }
 
+            let logical_id = scrcpy_display_id
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| {
+                    display_id.filter(|s| !s.trim().is_empty() && s.len() <= 3)
+                });
+
             let mut args: Vec<String> = Vec::new();
             if let Some(ref t) = resolved {
                 args.push(format!("--serial={t}"));
             }
-            if let Some(d) = display_id.filter(|s| !s.trim().is_empty()) {
+            if let Some(d) = logical_id {
                 args.push(format!("--display-id={d}"));
             }
             if let Some(ref c) = crop_arg {
                 args.push(format!("--crop={c}"));
             }
             args.extend([
+                "--video-bit-rate=6M".into(),
+                "--max-fps=60".into(),
                 "--no-window".into(),
                 "--no-audio".into(),
                 "--no-control".into(),
@@ -1086,8 +1175,16 @@ impl AdbManager {
             }
 
             if let Ok(mut child) = cmd.spawn() {
-                tokio::time::sleep(std::time::Duration::from_millis(850)).await;
-                if let Ok(None) = child.try_wait() {
+                // Poll up to 2.2s over Wi-Fi for scrcpy-server push + MediaCodec init
+                let mut exited = false;
+                for _ in 0..11 {
+                    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                    if let Ok(Some(_)) = child.try_wait() {
+                        exited = true;
+                        break;
+                    }
+                }
+                if !exited {
                     *rec_guard = Some(RecordingSession {
                         child,
                         target: resolved,
@@ -1095,10 +1192,23 @@ impl AdbManager {
                         local_path: Some(local_mp4),
                         is_scrcpy: true,
                     });
-                    return Ok(true);
+                    return Ok(RecordingStartResult {
+                        use_native: true,
+                        engine: "scrcpy".into(),
+                        note: None,
+                    });
+                } else if let Ok(out) = child.wait_with_output().await {
+                    let err_txt = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                    let out_txt = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                    let msg = if err_txt.is_empty() { out_txt } else { err_txt };
+                    if !msg.is_empty() {
+                        scrcpy_err_note = Some(msg);
+                    }
                 }
             }
             let _ = fs::remove_file(&local_mp4);
+        } else {
+            scrcpy_err_note = Some("scrcpy binary not found".into());
         }
 
         // 2. Fallback to Android screenrecord when scrcpy is unavailable
@@ -1115,7 +1225,7 @@ impl AdbManager {
             "--bit-rate".into(),
             "4000000".into(),
         ]);
-        if let Some(d) = display_id.filter(|s| !s.trim().is_empty()) {
+        if let Some(d) = scrcpy_display_id.filter(|s| !s.trim().is_empty()) {
             args.push("--display-id".into());
             args.push(d.to_string());
         }
@@ -1145,7 +1255,11 @@ impl AdbManager {
                     &["shell", "rm", "-f", &remote_path],
                 )
                 .await;
-            return Ok(false);
+            return Ok(RecordingStartResult {
+                use_native: false,
+                engine: "webm".into(),
+                note: scrcpy_err_note,
+            });
         }
 
         *rec_guard = Some(RecordingSession {
@@ -1155,7 +1269,11 @@ impl AdbManager {
             local_path: None,
             is_scrcpy: false,
         });
-        Ok(true)
+        Ok(RecordingStartResult {
+            use_native: true,
+            engine: "screenrecord".into(),
+            note: None,
+        })
     }
 
     pub fn save_recording_bytes(data: Vec<u8>, ext: &str) -> Result<RecordingResult, DiagnosticReport> {

@@ -66,6 +66,8 @@ export function WatchControls({
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [lastRecording, setLastRecording] = useState<RecordingResult | null>(null);
   const [cropOneEye, setCropOneEye] = useState(true);
+  const [recordingEngine, setRecordingEngine] = useState<string | null>(null);
+  const [recordingNote, setRecordingNote] = useState<string | null>(null);
 
   const recordingModeRef = useRef<'native' | 'fallback'>('native');
   const fallbackActiveRef = useRef(false);
@@ -305,13 +307,21 @@ export function WatchControls({
     try {
       if (!isRecording) {
         setLastRecording(null);
+        setRecordingNote(null);
+        setRecordingEngine(null);
         setRecordingSeconds(0);
-        const nativeOk = await tauriApi.startRecording(
+        const activeDisp = displays.find((d) => d.id === selectedDisplayId) ?? displays[0];
+        const startInfo = await tauriApi.startRecording(
           target,
           selectedDisplayId,
+          activeDisp?.scrcpyId,
           deviceProfile === 'xr' && cropOneEye
         );
-        if (nativeOk) {
+        setRecordingEngine(startInfo.engine);
+        if (startInfo.note) {
+          setRecordingNote(startInfo.note);
+        }
+        if (startInfo.useNative) {
           recordingModeRef.current = 'native';
         } else {
           recordingModeRef.current = 'fallback';
@@ -488,6 +498,7 @@ export function WatchControls({
                 <span className="inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-rose-500/20 text-rose-400">
                   <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping" />
                   REC {formatDuration(recordingSeconds)}
+                  {recordingEngine ? ` · ${recordingEngine.toUpperCase()}` : ''}
                 </span>
               )}
             </div>
@@ -496,6 +507,11 @@ export function WatchControls({
               <code className="text-slate-300">scrcpy</code> directly to your PC Videos folder with
               no time limit and zero temp files on the device.
             </p>
+            {recordingNote && (
+              <p className="text-[11px] text-amber-300 mt-1.5 font-mono break-all">
+                Fallback note: {recordingNote}
+              </p>
+            )}
             {deviceProfile === 'xr' && (
               <label className="mt-2.5 inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
                 <input
