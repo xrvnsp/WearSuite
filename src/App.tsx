@@ -83,13 +83,19 @@ export default function App() {
         const dispList = await tauriApi.getDisplays(target ?? info.target);
         setDisplays(dispList);
         if (dispList.length > 0) {
-          // Prefer a real external (non-virtual) display if attached, otherwise default to Display 0
-          const extDisp = dispList.find(
-            (d, idx) =>
+          // Prefer a real external (non-virtual) physical display if attached, otherwise default to Display 0
+          const isRealExternal = (d: DisplayInfo, idx: number) => {
+            const lbl = d.label.toLowerCase();
+            return (
               idx > 0 &&
-              !d.label.toLowerCase().includes('virtual') &&
-              !d.label.toLowerCase().includes('keyboard')
-          );
+              !lbl.includes('virtual') &&
+              !lbl.includes('keyboard') &&
+              !lbl.includes('overlay')
+            );
+          };
+          const extDisp =
+            dispList.find((d, idx) => isRealExternal(d, idx) && d.scrcpyId !== '') ??
+            dispList.find((d, idx) => isRealExternal(d, idx));
           const preferred = extDisp ?? dispList[0];
           const existingValid =
             selectedDisplayId && dispList.some((d) => d.id === selectedDisplayId);

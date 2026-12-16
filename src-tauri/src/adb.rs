@@ -1,6 +1,8 @@
 use crate::diagnostics::DiagnosticReport;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use regex::Regex;
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -704,11 +706,58 @@ impl AdbManager {
         let _ = cmd.output();
     }
 
+    async fn list_scrcpy_displays(&self, target: Option<&str>) -> Vec<(String, String)> {
+        let mut scrcpy_entries: Vec<(String, String)> = Vec::new();
+        let Some((scrcpy_bin, server_opt)) = Self::resolve_scrcpy_binary() else {
+            return scrcpy_entries;
+        };
+
+        let mut args = vec!["--list-displays".to_string()];
+        if let Some(t) = target.filter(|s| !s.trim().is_empty()) {
+            args.insert(0, format!("--serial={t}"));
+        } else if let Some(t) = self.active_target.lock().await.clone() {
+            args.insert(0, format!("--serial={t}"));
+        }
+
+        let mut cmd = Command::new(&scrcpy_bin);
+        cmd.args(&args);
+        cmd.env("ADB", Self::resolve_adb_binary());
+        if let Some(srv) = server_opt {
+            cmd.env("SCRCPY_SERVER_PATH", srv);
+        }
+        #[cfg(target_os = "windows")]
+        {
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        if let Ok(out) = cmd.output().await {
+            let combined = format!(
+                "{}\n{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            for line in combined.lines() {
+                let trimmed = line.trim();
+                if let Some(rest) = trimmed.strip_prefix("--display-id=") {
+                    let mut parts = rest.split_whitespace();
+                    let id_part = parts.next().unwrap_or("").trim();
+                    if !id_part.is_empty() && id_part.chars().all(|c| c.is_ascii_digit()) {
+                        let res_hint = parts.collect::<Vec<_>>().join(" ");
+                        if !scrcpy_entries.iter().any(|(id, _)| id == id_part) {
+                            scrcpy_entries.push((id_part.to_string(), res_hint));
+                        }
+                    }
+                }
+            }
+        }
+        scrcpy_entries
+    }
+
     pub async fn get_displays(
         &self,
         target: Option<&str>,
     ) -> Result<Vec<DisplayInfo>, DiagnosticReport> {
-        let mut sf_ids: Vec<String> = Vec::new();
+        let mut sf_entries: Vec<(String, String)> = Vec::new();
         if let Ok(sf_out) = self
             .run_for_target(
                 "List displays",
@@ -717,62 +766,37 @@ impl AdbManager {
             )
             .await
         {
+            let name_re = Regex::new(r#"displayName="([^"]*)""#).ok();
             for line in sf_out.lines() {
                 let trimmed = line.trim();
                 if let Some(rest) = trimmed.strip_prefix("Display ") {
                     let id_part = rest.split_whitespace().next().unwrap_or("");
                     if !id_part.is_empty()
                         && id_part.chars().all(|c| c.is_ascii_digit())
-                        && !sf_ids.iter().any(|x| x == id_part)
+                        && !sf_entries.iter().any(|(id, _)| id == id_part)
                     {
-                        sf_ids.push(id_part.to_string());
+                        let sf_name = name_re
+                            .as_ref()
+                            .and_then(|re| re.captures(trimmed))
+                            .and_then(|c| c.get(1))
+                            .map(|m| m.as_str().trim().to_string())
+                            .unwrap_or_default();
+                        sf_entries.push((id_part.to_string(), sf_name));
                     }
                 }
             }
         }
+
+        // Parse DisplayManager logical -> physical `local:<sf_id>` mapping so virtual displays
+        // never steal physical SurfaceFlinger IDs via array-index mismatch.
+        let dumpsys_disp_out = self
+            .run_for_target("Inspect display map", target, &["shell", "dumpsys", "display"])
+            .await
+            .unwrap_or_default();
+        let logical_meta = parse_dumpsys_display(&dumpsys_disp_out);
 
         // Query logical DisplayManager IDs via `scrcpy --list-displays` (required by `scrcpy --display-id=`)
-        let mut scrcpy_entries: Vec<(String, String)> = Vec::new();
-        if let Some((scrcpy_bin, server_opt)) = Self::resolve_scrcpy_binary() {
-            let mut args = vec!["--list-displays".to_string()];
-            if let Some(t) = target.filter(|s| !s.trim().is_empty()) {
-                args.insert(0, format!("--serial={t}"));
-            } else if let Some(t) = self.active_target.lock().await.clone() {
-                args.insert(0, format!("--serial={t}"));
-            }
-
-            let mut cmd = Command::new(&scrcpy_bin);
-            cmd.args(&args);
-            cmd.env("ADB", Self::resolve_adb_binary());
-            if let Some(srv) = server_opt {
-                cmd.env("SCRCPY_SERVER_PATH", srv);
-            }
-            #[cfg(target_os = "windows")]
-            {
-                const CREATE_NO_WINDOW: u32 = 0x08000000;
-                cmd.creation_flags(CREATE_NO_WINDOW);
-            }
-            if let Ok(out) = cmd.output().await {
-                let combined = format!(
-                    "{}\n{}",
-                    String::from_utf8_lossy(&out.stdout),
-                    String::from_utf8_lossy(&out.stderr)
-                );
-                for line in combined.lines() {
-                    let trimmed = line.trim();
-                    if let Some(rest) = trimmed.strip_prefix("--display-id=") {
-                        let mut parts = rest.split_whitespace();
-                        let id_part = parts.next().unwrap_or("").trim();
-                        if !id_part.is_empty() && id_part.chars().all(|c| c.is_ascii_digit()) {
-                            let res_hint = parts.collect::<Vec<_>>().join(" ");
-                            if !scrcpy_entries.iter().any(|(id, _)| id == id_part) {
-                                scrcpy_entries.push((id_part.to_string(), res_hint));
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        let mut scrcpy_entries = self.list_scrcpy_displays(target).await;
 
         // Fallback logical IDs via `cmd display get-displays`
         if scrcpy_entries.is_empty() {
@@ -795,29 +819,115 @@ impl AdbManager {
             }
         }
 
+        let sf_ids: Vec<String> = sf_entries.iter().map(|(id, _)| id.clone()).collect();
+        let mut used_sf: HashSet<String> = HashSet::new();
+        let mut used_ids: HashSet<String> = HashSet::new();
+        let has_any_local_meta = logical_meta.values().any(|m| m.sf_id.is_some());
+
         let mut displays: Vec<DisplayInfo> = Vec::new();
-        let count = scrcpy_entries.len().max(sf_ids.len());
-        for i in 0..count {
-            let logical = scrcpy_entries
-                .get(i)
-                .map(|(id, _)| id.clone())
-                .unwrap_or_else(|| i.to_string());
-            let res_hint = scrcpy_entries
-                .get(i)
-                .map(|(_, r)| r.as_str())
-                .unwrap_or("");
-            let physical = sf_ids.get(i).cloned().unwrap_or_else(|| logical.clone());
+        for (logical, res_hint) in &scrcpy_entries {
+            let meta = logical_meta.get(logical);
+            let is_virtual = res_hint.to_ascii_lowercase().contains("virtual")
+                || meta.map(|m| m.is_virtual).unwrap_or(false);
+
+            let mut physical = meta.and_then(|m| m.sf_id.clone());
+            if physical.is_none() && !is_virtual {
+                if logical == "0" {
+                    if let Some(sf0) = sf_ids.first() {
+                        physical = Some(sf0.clone());
+                    }
+                } else if !has_any_local_meta {
+                    // Legacy fallback only when dumpsys display did not provide local:<sf_id>
+                    if let Some(next_sf) = sf_ids.iter().find(|sf| !used_sf.contains(*sf)) {
+                        physical = Some(next_sf.clone());
+                    }
+                }
+            }
+
+            if let Some(ref sf) = physical {
+                used_sf.insert(sf.clone());
+            }
+
+            let mut screencap_id = physical.unwrap_or_else(|| logical.clone());
+            if used_ids.contains(&screencap_id) {
+                screencap_id = format!("display:{logical}");
+            }
+            used_ids.insert(screencap_id.clone());
+
+            let size_hint = meta.and_then(|m| m.size).map(|(w, h)| format!("({w}x{h})"));
             let label = if !res_hint.is_empty() {
                 format!("Display {logical} {res_hint}")
-            } else if i == 0 {
+            } else if let Some(sh) = size_hint {
+                if is_virtual {
+                    format!("Display {logical} {sh} (virtual)")
+                } else if logical == "0" {
+                    format!("Display {logical} {sh} (Primary)")
+                } else {
+                    format!("Display {logical} {sh} (XR / External)")
+                }
+            } else if logical == "0" {
                 format!("Display {logical} (Primary)")
+            } else if is_virtual {
+                format!("Display {logical} (Virtual)")
             } else {
                 format!("Display {logical} (XR / External)")
             };
+
             displays.push(DisplayInfo {
-                id: physical,
-                scrcpy_id: logical,
+                id: screencap_id,
+                scrcpy_id: logical.clone(),
                 label,
+            });
+        }
+
+        // Preserve any physical SurfaceFlinger display that was not in `scrcpy --list-displays`
+        // (for instance private/presentation XR outputs) so `Capture Screen` can still target it.
+        for (idx, (sf_id, sf_name)) in sf_entries.iter().enumerate() {
+            if used_sf.contains(sf_id) {
+                continue;
+            }
+            let matched_meta = logical_meta
+                .values()
+                .find(|m| m.sf_id.as_deref() == Some(sf_id.as_str()));
+            let scrcpy_id = matched_meta
+                .map(|m| m.logical_id.clone())
+                .unwrap_or_default();
+            let size_desc = matched_meta
+                .and_then(|m| m.size)
+                .map(|(w, h)| format!("{w}x{h}"))
+                .unwrap_or_default();
+            let name_desc = if !sf_name.is_empty() {
+                sf_name.clone()
+            } else {
+                matched_meta.and_then(|m| m.name.clone()).unwrap_or_default()
+            };
+            let mut details = Vec::new();
+            if !size_desc.is_empty() {
+                details.push(size_desc);
+            }
+            if !name_desc.is_empty() {
+                details.push(name_desc);
+            }
+            details.push(if idx == 0 {
+                "Primary Physical".to_string()
+            } else {
+                "XR / External Physical".to_string()
+            });
+            let id = if used_ids.contains(sf_id) {
+                format!("sf:{sf_id}")
+            } else {
+                sf_id.clone()
+            };
+            used_ids.insert(id.clone());
+            let disp_tag = if !scrcpy_id.is_empty() {
+                format!("Display {scrcpy_id}")
+            } else {
+                format!("Physical Display {idx}")
+            };
+            displays.push(DisplayInfo {
+                id,
+                scrcpy_id,
+                label: format!("{disp_tag} ({})", details.join(", ")),
             });
         }
 
@@ -871,15 +981,21 @@ impl AdbManager {
         })?;
 
         if !output.status.success() || output.stdout.len() < 8 {
-            let err_txt = String::from_utf8_lossy(&output.stderr).to_string();
-            return Err(DiagnosticReport::from_adb_error(
-                "Capture screenshot",
-                if err_txt.is_empty() {
-                    "Watch returned an empty screenshot."
-                } else {
-                    &err_txt
-                },
-            ));
+            let err_txt = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            let disp_tag = display_id.unwrap_or("0").trim();
+            let is_logical_virtual =
+                disp_tag != "0" && disp_tag.len() <= 4 && disp_tag.chars().all(|c| c.is_ascii_digit());
+            let msg = if is_logical_virtual {
+                format!(
+                    "Android screencap cannot capture virtual/logical Display {disp_tag} directly ({}). Select the physical External XR display to capture a PNG screenshot, or use Start Recording (scrcpy) for Display {disp_tag}.",
+                    if err_txt.is_empty() { "empty output" } else { &err_txt }
+                )
+            } else if err_txt.is_empty() {
+                "Watch returned an empty screenshot.".to_string()
+            } else {
+                err_txt
+            };
+            return Err(DiagnosticReport::from_adb_error("Capture screenshot", &msg));
         }
 
         Ok(format!("data:image/png;base64,{}", BASE64.encode(&output.stdout)))
@@ -1077,6 +1193,42 @@ impl AdbManager {
         None
     }
 
+    async fn resolve_scrcpy_display_size(
+        &self,
+        target: Option<&str>,
+        logical_id: Option<&str>,
+        screencap_id: Option<&str>,
+    ) -> Option<(u32, u32)> {
+        let target_logical = logical_id.filter(|s| !s.trim().is_empty()).unwrap_or("0");
+
+        if let Ok(dump) = self
+            .run_for_target("Inspect display size", target, &["shell", "dumpsys", "display"])
+            .await
+        {
+            let map = parse_dumpsys_display(&dump);
+            if let Some(meta) = map.get(target_logical) {
+                if let Some(sz) = meta.size {
+                    return Some(sz);
+                }
+            }
+        }
+
+        for (id, hint) in self.list_scrcpy_displays(target).await {
+            if id == target_logical {
+                if let Some(sz) = parse_scrcpy_res_hint(&hint) {
+                    return Some(sz);
+                }
+            }
+        }
+
+        // Only fall back to `screencap -d` when targeting the same display (never probe a different
+        // physical SurfaceFlinger display to compute crop bounds for another DisplayManager ID).
+        if logical_id.is_none() || screencap_id == logical_id {
+            return self.probe_display_size(target, screencap_id).await;
+        }
+        None
+    }
+
     pub async fn start_recording(
         &self,
         target: Option<&str>,
@@ -1119,29 +1271,44 @@ impl AdbManager {
 
         let mut scrcpy_err_note: Option<String> = None;
 
-        // 1. Prefer bundled scrcpy for true 30-60 FPS hardware MP4 recording + native SBS crop
-        if let Some((scrcpy_bin, server_opt)) = Self::resolve_scrcpy_binary() {
-            let mut crop_arg: Option<String> = None;
-            if crop_one_eye {
-                if let Some((w, h)) = self
-                    .probe_display_size(resolved.as_deref(), display_id)
-                    .await
-                {
-                    if (w as f32) / (h as f32) >= 2.2 {
-                        crop_arg = Some(format!("{}:{}:0:0", w / 2, h));
-                    }
-                }
-            }
+        // If user selected a physical SurfaceFlinger display that is not exposed via scrcpy,
+        // skip scrcpy (instead of silently recording Display 0) and try native `screenrecord`.
+        let scrcpy_explicitly_empty = matches!(scrcpy_display_id, Some(s) if s.trim().is_empty())
+            && display_id.map(|d| d.trim().len() > 3).unwrap_or(false);
 
+        // 1. Prefer bundled scrcpy for true 30-60 FPS hardware MP4 recording + native SBS crop
+        if scrcpy_explicitly_empty {
+            scrcpy_err_note = Some(
+                "Selected physical display does not expose a scrcpy logical ID; falling back to device screenrecord."
+                    .into(),
+            );
+        } else if let Some((scrcpy_bin, server_opt)) = Self::resolve_scrcpy_binary() {
             let logical_id = scrcpy_display_id
                 .filter(|s| !s.trim().is_empty())
                 .or_else(|| {
                     display_id.filter(|s| !s.trim().is_empty() && s.len() <= 3)
                 });
 
+            let mut crop_arg: Option<String> = None;
+            if crop_one_eye {
+                if let Some((w, h)) = self
+                    .resolve_scrcpy_display_size(resolved.as_deref(), logical_id, display_id)
+                    .await
+                {
+                    if (w as f32) / (h as f32) >= 2.2 && w >= 4 && h >= 2 {
+                        let cw = (w / 2) & !1;
+                        let ch = h & !1;
+                        if cw > 0 && ch > 0 && cw <= w && ch <= h {
+                            crop_arg = Some(format!("{cw}:{ch}:0:0"));
+                        }
+                    }
+                }
+            }
+
             let attempt_configs: Vec<(Option<String>, &str, Option<&str>)> = if crop_arg.is_some() {
                 vec![
                     (crop_arg.clone(), "6M", None),
+                    (None, "6M", None),
                     (None, "4M", Some("1280")),
                 ]
             } else {
@@ -1204,21 +1371,43 @@ impl AdbManager {
                 if let Ok(mut child) = cmd.spawn() {
                     let mut exited = false;
                     let mut started_ok = false;
-                    // Poll up to 2.4s over Wi-Fi for scrcpy-server push + MediaCodec init
-                    for _ in 0..12 {
+                    let mut saw_recording_started = false;
+                    // Poll up to 4.0s over Wi-Fi for scrcpy-server push + MediaCodec init
+                    for _ in 0..20 {
                         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
                         let log_txt = fs::read_to_string(&log_path).unwrap_or_default();
-                        if log_txt.contains("Recording started") {
-                            started_ok = true;
+                        if scrcpy_log_has_fatal_error(&log_txt) {
+                            exited = true;
                             break;
                         }
                         if let Ok(Some(_)) = child.try_wait() {
                             exited = true;
                             break;
                         }
+                        if log_txt.contains("Recording started") {
+                            saw_recording_started = true;
+                            break;
+                        }
                     }
 
-                    if !exited && (started_ok || child.try_wait().ok().flatten().is_none()) {
+                    // Stay alive check for 750ms after "Recording started" so delayed
+                    // VideoFilter/MediaCodec exceptions trigger the next attempt cleanly.
+                    if saw_recording_started && !exited {
+                        started_ok = true;
+                        for _ in 0..3 {
+                            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                            let log_txt = fs::read_to_string(&log_path).unwrap_or_default();
+                            if scrcpy_log_has_fatal_error(&log_txt)
+                                || child.try_wait().ok().flatten().is_some()
+                            {
+                                started_ok = false;
+                                exited = true;
+                                break;
+                            }
+                        }
+                    }
+
+                    if !exited && started_ok {
                         *rec_guard = Some(RecordingSession {
                             child,
                             target: resolved,
@@ -1260,9 +1449,15 @@ impl AdbManager {
             "--bit-rate".into(),
             "4000000".into(),
         ]);
-        if let Some(d) = scrcpy_display_id.filter(|s| !s.trim().is_empty()) {
-            args.push("--display-id".into());
-            args.push(d.to_string());
+        // Android screenrecord expects physical 64-bit SurfaceFlinger IDs (skip when targeting primary Display 0)
+        if scrcpy_display_id.map(|s| s.trim()) != Some("0") {
+            let sr_disp = display_id
+                .filter(|s| !s.trim().is_empty() && !s.starts_with("display:") && !s.starts_with("sf:"))
+                .or_else(|| scrcpy_display_id.filter(|s| !s.trim().is_empty()));
+            if let Some(d) = sr_disp.filter(|d| *d != "0") {
+                args.push("--display-id".into());
+                args.push(d.to_string());
+            }
         }
         args.push(remote_path.clone());
 
@@ -1781,4 +1976,245 @@ fn parse_axml_package_and_version(data: &[u8]) -> Option<(String, Option<String>
         .cloned();
 
     Some((pkg.clone(), ver))
+}
+
+#[derive(Debug, Clone)]
+struct LogicalDisplayMeta {
+    logical_id: String,
+    sf_id: Option<String>,
+    size: Option<(u32, u32)>,
+    name: Option<String>,
+    is_virtual: bool,
+}
+
+fn parse_scrcpy_res_hint(hint: &str) -> Option<(u32, u32)> {
+    let re = Regex::new(r"(\d+)\s*x\s*(\d+)").ok()?;
+    for caps in re.captures_iter(hint) {
+        if let (Ok(w), Ok(h)) = (caps[1].parse::<u32>(), caps[2].parse::<u32>()) {
+            if w >= 64 && h >= 64 {
+                return Some((w, h));
+            }
+        }
+    }
+    None
+}
+
+fn scrcpy_log_has_fatal_error(log_txt: &str) -> bool {
+    log_txt.contains("ERROR: Recording failed")
+        || log_txt.contains("ERROR: Demuxer error")
+        || log_txt.contains("[server] ERROR:")
+        || log_txt.contains("IllegalArgumentException")
+        || log_txt.contains("Exception on thread")
+        || log_txt.contains("ERROR: Could not")
+}
+
+fn parse_dumpsys_display(dump: &str) -> HashMap<String, LogicalDisplayMeta> {
+    let mut device_map: HashMap<String, (Option<String>, Option<(u32, u32)>, bool)> =
+        HashMap::new();
+    let mut logical_map: HashMap<String, LogicalDisplayMeta> = HashMap::new();
+
+    let dev_re = Regex::new(
+        r#"DisplayDeviceInfo\{"([^"]+)":[^}\n]*?uniqueId="([^"]+)"[^}\n]*?(\d+)\s*x\s*(\d+)"#,
+    )
+    .ok();
+    let disp_id_re = Regex::new(r"displayId\s+(\d+)").ok();
+    let info_name_re = Regex::new(r#"DisplayInfo\{"([^"]*)""#).ok();
+    let unique_id_re = Regex::new(r#"uniqueId\s*(?:=\s*)?"([^"]+)""#).ok();
+    let real_size_re = Regex::new(r"real\s+(\d+)\s*x\s*(\d+)").ok();
+    let block_hdr_re = Regex::new(r"^Display\s+(\d+):$").ok();
+
+    let mut in_logical = false;
+    let mut current_id: Option<String> = None;
+
+    for raw_line in dump.lines() {
+        let trimmed = raw_line.trim();
+
+        if trimmed.starts_with("Logical Displays:") {
+            in_logical = true;
+            current_id = None;
+            continue;
+        }
+        if in_logical
+            && (trimmed.starts_with("DisplayModeDirector")
+                || trimmed.starts_with("PersistentDataStore")
+                || trimmed.starts_with("DisplayPowerController")
+                || trimmed.starts_with("Display Devices:")
+                || trimmed.starts_with("Display Adapters:"))
+        {
+            in_logical = false;
+            current_id = None;
+        }
+
+        if let Some(ref re) = dev_re {
+            if let Some(caps) = re.captures(trimmed) {
+                let dev_name = caps[1].to_string();
+                let uid = &caps[2];
+                let sf_id = uid.strip_prefix("local:").map(|s| s.to_string());
+                let is_virt = uid.starts_with("virtual:")
+                    || trimmed.contains("FLAG_PRIVATE") && sf_id.is_none();
+                let sz = match (caps[3].parse::<u32>(), caps[4].parse::<u32>()) {
+                    (Ok(w), Ok(h)) if w > 0 && h > 0 => Some((w, h)),
+                    _ => None,
+                };
+                device_map.insert(dev_name, (sf_id, sz, is_virt));
+            }
+        }
+
+        if in_logical {
+            if let Some(ref re) = block_hdr_re {
+                if let Some(caps) = re.captures(trimmed) {
+                    let lid = caps[1].to_string();
+                    current_id = Some(lid.clone());
+                    logical_map.entry(lid.clone()).or_insert(LogicalDisplayMeta {
+                        logical_id: lid,
+                        sf_id: None,
+                        size: None,
+                        name: None,
+                        is_virtual: false,
+                    });
+                    continue;
+                }
+            }
+            if let Some(rest) = trimmed.strip_prefix("mDisplayId=") {
+                let lid = rest.trim().to_string();
+                if !lid.is_empty() && lid.chars().all(|c| c.is_ascii_digit()) {
+                    current_id = Some(lid.clone());
+                    logical_map.entry(lid.clone()).or_insert(LogicalDisplayMeta {
+                        logical_id: lid,
+                        sf_id: None,
+                        size: None,
+                        name: None,
+                        is_virtual: false,
+                    });
+                }
+                continue;
+            }
+            if let Some(dev_name) = trimmed.strip_prefix("mPrimaryDisplayDevice=") {
+                if let Some(ref lid) = current_id {
+                    if let Some((sf_id, sz, is_virt)) = device_map.get(dev_name.trim()) {
+                        let entry = logical_map.entry(lid.clone()).or_insert(LogicalDisplayMeta {
+                            logical_id: lid.clone(),
+                            sf_id: None,
+                            size: None,
+                            name: None,
+                            is_virtual: false,
+                        });
+                        if entry.sf_id.is_none() {
+                            entry.sf_id = sf_id.clone();
+                        }
+                        if entry.size.is_none() {
+                            entry.size = *sz;
+                        }
+                        if *is_virt {
+                            entry.is_virtual = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        if trimmed.contains("DisplayInfo{") {
+            let lid = disp_id_re
+                .as_ref()
+                .and_then(|re| re.captures(trimmed))
+                .map(|c| c[1].to_string())
+                .or_else(|| current_id.clone());
+            if let Some(lid) = lid {
+                let is_override = trimmed.starts_with("mOverrideDisplayInfo=");
+                let entry = logical_map.entry(lid.clone()).or_insert(LogicalDisplayMeta {
+                    logical_id: lid,
+                    sf_id: None,
+                    size: None,
+                    name: None,
+                    is_virtual: false,
+                });
+
+                if let Some(ref re) = info_name_re {
+                    if let Some(caps) = re.captures(trimmed) {
+                        if entry.name.is_none() {
+                            entry.name = Some(caps[1].to_string());
+                        }
+                    }
+                }
+                if let Some(ref re) = unique_id_re {
+                    if let Some(caps) = re.captures(trimmed) {
+                        let uid = &caps[1];
+                        if let Some(sf) = uid.strip_prefix("local:") {
+                            entry.sf_id = Some(sf.to_string());
+                            entry.is_virtual = false;
+                        } else if uid.starts_with("virtual:") {
+                            entry.is_virtual = true;
+                        }
+                    }
+                }
+                if trimmed.contains("type VIRTUAL") {
+                    entry.is_virtual = true;
+                }
+                if let Some(ref re) = real_size_re {
+                    if let Some(caps) = re.captures(trimmed) {
+                        if let (Ok(w), Ok(h)) = (caps[1].parse::<u32>(), caps[2].parse::<u32>()) {
+                            if w > 0 && h > 0 && (entry.size.is_none() || is_override) {
+                                entry.size = Some((w, h));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    logical_map
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_dumpsys_display_distinguishes_virtual_and_external() {
+        let sample = r#"
+Display Devices: size=3
+  DisplayDeviceInfo{"Built-in Screen": uniqueId="local:4619827259835644672", 1080 x 2400, modeId 1}
+  DisplayDeviceInfo{"AppLauncher-VD-0": uniqueId="virtual:com.viture.launcher,10123,AppLauncher-VD-0,0", 1920 x 1080, modeId 2}
+  DisplayDeviceInfo{"VITURE": uniqueId="local:4619827552459668225", 3840 x 1200, modeId 3}
+
+Logical Displays: size=3
+  Display 0:
+    mDisplayId=0
+    mPrimaryDisplayDevice=Built-in Screen
+    mBaseDisplayInfo=DisplayInfo{"Built-in Screen", displayId 0, uniqueId "local:4619827259835644672", app 1080 x 2400, real 1080 x 2400, modes [{id=1, width=1080, height=2400}], type INTERNAL}
+  Display 4:
+    mDisplayId=4
+    mPrimaryDisplayDevice=AppLauncher-VD-0
+    mBaseDisplayInfo=DisplayInfo{"AppLauncher-VD-0", displayId 4, uniqueId "virtual:com.viture.launcher,10123,AppLauncher-VD-0,0", app 1920 x 1080, real 1920 x 1080, type VIRTUAL}
+  Display 5:
+    mDisplayId=5
+    mPrimaryDisplayDevice=VITURE
+    mBaseDisplayInfo=DisplayInfo{"VITURE", displayId 5, uniqueId "local:4619827552459668225", app 3840 x 1200, real 3840 x 1200, type EXTERNAL}
+"#;
+        let map = parse_dumpsys_display(sample);
+        let d0 = map.get("0").expect("display 0");
+        assert_eq!(d0.sf_id.as_deref(), Some("4619827259835644672"));
+        assert_eq!(d0.size, Some((1080, 2400)));
+        assert!(!d0.is_virtual);
+
+        let d4 = map.get("4").expect("display 4");
+        assert_eq!(d4.sf_id, None);
+        assert_eq!(d4.size, Some((1920, 1080)));
+        assert!(d4.is_virtual);
+
+        let d5 = map.get("5").expect("display 5");
+        assert_eq!(d5.sf_id.as_deref(), Some("4619827552459668225"));
+        assert_eq!(d5.size, Some((3840, 1200)));
+        assert!(!d5.is_virtual);
+    }
+
+    #[test]
+    fn test_parse_scrcpy_res_hint() {
+        assert_eq!(
+            parse_scrcpy_res_hint(r#"(1920x1080 240dpi, virtual, "AppLauncher-VD-0")"#),
+            Some((1920, 1080))
+        );
+        assert_eq!(parse_scrcpy_res_hint("(3840x1200)"), Some((3840, 1200)));
+    }
 }
