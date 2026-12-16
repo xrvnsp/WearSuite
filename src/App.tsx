@@ -85,9 +85,14 @@ export default function App() {
         if (dispList.length > 1) {
           activeDispId = selectedDisplayId ?? dispList[dispList.length - 1].id;
           setSelectedDisplayId(activeDispId);
+          setDeviceProfile('xr');
         } else if (dispList.length === 1) {
           activeDispId = dispList[0].id;
           setSelectedDisplayId(activeDispId);
+          const m = info.model.toLowerCase();
+          if (m.includes('neckband') || m.includes('xr') || m.includes('glass') || m.includes('xreal') || m.includes('viture') || m.includes('rokid')) {
+            setDeviceProfile('xr');
+          }
         }
       } catch {
         // ignore display enumeration error
@@ -342,18 +347,47 @@ export default function App() {
       />
 
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="h-16 px-6 border-b border-[#252c3b] flex items-center justify-between shrink-0">
-          <div className="text-sm font-semibold text-slate-200 capitalize">
-            {activeSection === 'apps'
-              ? 'Installed Apps'
-              : activeSection === 'watchfaces'
-              ? 'OEM Watchfaces'
-              : activeSection === 'install'
-              ? 'Install APK & Split Bundles'
-              : activeSection === 'controls'
-              ? 'Watch Controls'
-              : 'Dashboard'}
+        <header className="h-16 px-6 border-b border-[#252c3b] flex items-center justify-between gap-4 shrink-0">
+          <div className="flex items-center gap-4">
+            <div className="text-sm font-semibold text-slate-200 capitalize">
+              {activeSection === 'apps'
+                ? 'Installed Apps'
+                : activeSection === 'watchfaces'
+                ? 'OEM Watchfaces'
+                : activeSection === 'install'
+                ? 'Install APK & Split Bundles'
+                : activeSection === 'controls'
+                ? 'Watch Controls'
+                : 'Dashboard'}
+            </div>
+
+            {/* Always-visible Dynamic Device Profile Switcher */}
+            <div className="inline-flex items-center p-0.5 rounded-xl bg-[#151922] border border-[#252c3b]">
+              <button
+                onClick={() => setDeviceProfile('watch')}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
+                  deviceProfile === 'watch'
+                    ? 'bg-[#0381fe] text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Watch className="w-3 h-3" />
+                Galaxy Watch
+              </button>
+              <button
+                onClick={() => setDeviceProfile('xr')}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
+                  deviceProfile === 'xr'
+                    ? 'bg-[#0381fe] text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Glasses className="w-3 h-3" />
+                XR / Neckband
+              </button>
+            </div>
           </div>
+
           <WatchStatusPill
             telemetry={telemetry}
             reconnecting={reconnecting}

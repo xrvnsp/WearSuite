@@ -65,6 +65,7 @@ export function WatchControls({
   const [recordingBusy, setRecordingBusy] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [lastRecording, setLastRecording] = useState<RecordingResult | null>(null);
+  const [cropOneEye, setCropOneEye] = useState(true);
 
   const recordingModeRef = useRef<'native' | 'fallback'>('native');
   const fallbackActiveRef = useRef(false);
@@ -206,17 +207,22 @@ export function WatchControls({
         img.src = src;
       });
 
-    // Grab first real frame to lock the exact device aspect ratio (Watch 1:1 or Ultrawide)
+    // Grab first real frame to lock the exact device aspect ratio (Watch 1:1 or XR One-Eye 16:9)
+    let useLeftEyeCrop = false;
     try {
       const firstUrl = await tauriApi.captureScreenshot(target, selectedDisplayId);
       setScreenshotUrl(firstUrl);
       const firstImg = await loadImg(firstUrl);
+      const isSbs = firstImg.naturalWidth / Math.max(1, firstImg.naturalHeight) >= 2.4;
+      useLeftEyeCrop = deviceProfile === 'xr' && cropOneEye && isSbs;
+      const srcW = useLeftEyeCrop ? Math.floor(firstImg.naturalWidth / 2) : firstImg.naturalWidth;
+      const srcH = firstImg.naturalHeight;
       const maxDim = 1280;
-      const scale = Math.min(1, maxDim / Math.max(firstImg.naturalWidth, firstImg.naturalHeight));
-      canvas.width = Math.max(2, Math.round((firstImg.naturalWidth * scale) / 2) * 2);
-      canvas.height = Math.max(2, Math.round((firstImg.naturalHeight * scale) / 2) * 2);
+      const scale = Math.min(1, maxDim / Math.max(srcW, srcH));
+      canvas.width = Math.max(2, Math.round((srcW * scale) / 2) * 2);
+      canvas.height = Math.max(2, Math.round((srcH * scale) / 2) * 2);
       latestImgRef.current = firstImg;
-      ctx.drawImage(firstImg, 0, 0, canvas.width, canvas.height);
+      ctx.drawImage(firstImg, 0, 0, srcW, srcH, 0, 0, canvas.width, canvas.height);
     } catch {
       ctx.fillStyle = '#080a0f';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -231,7 +237,7 @@ export function WatchControls({
       : 'video/webm';
     const recorder = new MediaRecorder(stream, {
       mimeType,
-      videoBitsPerSecond: 2_500_000,
+      videoBitsPerSecond: 3_000_000,
     });
     recordedChunksRef.current = [];
     recorder.ondataavailable = (e) => {
@@ -242,16 +248,18 @@ export function WatchControls({
     fallbackActiveRef.current = true;
 
     const pushFrame = () => {
-      if (latestImgRef.current) {
-        ctx.drawImage(latestImgRef.current, 0, 0, canvas.width, canvas.height);
+      const img = latestImgRef.current;
+      if (img) {
+        const srcW = useLeftEyeCrop ? Math.floor(img.naturalWidth / 2) : img.naturalWidth;
+        const srcH = img.naturalHeight;
+        ctx.drawImage(img, 0, 0, srcW, srcH, 0, 0, canvas.width, canvas.height);
       }
       videoTrack?.requestFrame?.();
     };
 
     pushFrame();
-    drawTickerRef.current = window.setInterval(pushFrame, 100);
 
-    // Continuous screencap loop with 80ms yield so Virtual Buttons stay responsive
+    // Capture fresh frames continuously (only requesting MediaRecorder frames when drawn)
     (async () => {
       while (fallbackActiveRef.current) {
         try {
@@ -262,9 +270,8 @@ export function WatchControls({
           latestImgRef.current = img;
           pushFrame();
         } catch {
-          // ignore transient errors
+          await new Promise((r) => setTimeout(r, 100));
         }
-        await new Promise((r) => setTimeout(r, 80));
       }
       canvas.remove();
     })();
@@ -299,7 +306,11 @@ export function WatchControls({
       if (!isRecording) {
         setLastRecording(null);
         setRecordingSeconds(0);
-        const nativeOk = await tauriApi.startRecording(target, selectedDisplayId);
+        // When XR One-Eye Crop is enabled, use the canvas pipeline so we can crop SBS stereo to 16:9
+        const nativeOk =
+          deviceProfile === 'xr' && cropOneEye
+            ? false
+            : await tauriApi.startRecording(target, selectedDisplayId);
         if (nativeOk) {
           recordingModeRef.current = 'native';
         } else {
@@ -481,8 +492,20 @@ export function WatchControls({
               )}
             </div>
             <p className="text-xs text-slate-400 mt-1 max-w-xl">
-              Records your watch screen with no time limit, saves the video straight to your PC Videos folder, and leaves zero temporary files on the watch.
+              Records your device screen with no time limit, saves the video straight to your PC Videos folder, and leaves zero temporary files on the device.
             </p>
+            {deviceProfile === 'xr' && (
+              <label className="mt-2.5 inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={cropOneEye}
+                  disabled={isRecording}
+                  onChange={(e) => setCropOneEye(e.target.checked)}
+                  className="rounded border-[#252c3b] bg-[#0e1118] text-[#0381fe] focus:ring-[#0381fe]"
+                />
+                <span>Crop One Eye (16:9 single-eye video for SBS stereo XR displays)</span>
+              </label>
+            )}
             {lastRecording && (
               <p className="text-xs text-emerald-400 mt-2 font-mono break-all">
                 Saved ({(lastRecording.fileSizeBytes / (1000 * 1000)).toFixed(1)} MB):{' '}
