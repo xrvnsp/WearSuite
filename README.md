@@ -6,8 +6,25 @@
 
 **WearSuite** is a lightweight, One UI–inspired desktop companion for Samsung Galaxy Watch (Wear OS 3/4/5+) built with **Tauri v2**, **React 18 + TypeScript**, **Tailwind CSS**, and **Rust**. It replaces manual IP/port typing and command-line ADB with zero-config Wi-Fi discovery, a guided circular-watch onboarding wizard, drag-and-drop APK/bundle sideloading, live watch screen mirroring, and safe system app management.
 
-- **Download Windows Installers (`.exe` / `.msi`):** [GitHub Releases](https://github.com/xrvnsp/WearSuite/releases/latest) *(bundled with `adb.exe` — no separate Platform Tools install required)*
+- **Download Windows Installers (`.exe` / `.msi`):** [GitHub Releases](https://github.com/xrvnsp/WearSuite/releases/latest) *(bundled with `adb.exe` & `scrcpy` — no separate Platform Tools install required)*
 - **License:** [MIT](LICENSE)
+
+---
+
+## Supported Devices
+
+### Samsung Galaxy Watch Series (Wear OS 3 / 4 / 5+)
+- Galaxy Watch4 / Watch4 Classic
+- Galaxy Watch5 / Watch5 Pro
+- Galaxy Watch6 / Watch6 Classic
+- Galaxy Watch FE
+- Galaxy Watch7 / Watch Ultra
+- Galaxy Watch8 / Watch8 Classic
+
+### Supported XR Glasses & Android XR Neckbands
+- **VITURE Luma Ultra XR Glasses** (paired with **VITURE Neckband / Neckband Pro**)
+- **XREAL** / **Rokid** / **RayNeo** Android XR companions & multi-display XR devices
+- Includes automatic **XR / Neckband** mode detection, multi-display selector (`scrcpy --list-displays`), **16:9 One-Eye SBS stereo cropping**, and **30–60 FPS hardware MP4 recording**
 
 ---
 

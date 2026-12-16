@@ -68,6 +68,7 @@ export function WatchControls({
   const [cropOneEye, setCropOneEye] = useState(true);
   const [recordingEngine, setRecordingEngine] = useState<string | null>(null);
   const [recordingNote, setRecordingNote] = useState<string | null>(null);
+  const [recordingError, setRecordingError] = useState<string | null>(null);
 
   const recordingModeRef = useRef<'native' | 'fallback'>('native');
   const fallbackActiveRef = useRef(false);
@@ -308,6 +309,7 @@ export function WatchControls({
       if (!isRecording) {
         setLastRecording(null);
         setRecordingNote(null);
+        setRecordingError(null);
         setRecordingEngine(null);
         setRecordingSeconds(0);
         const activeDisp = displays.find((d) => d.id === selectedDisplayId) ?? displays[0];
@@ -339,7 +341,9 @@ export function WatchControls({
     } catch (err) {
       fallbackActiveRef.current = false;
       setIsRecording(false);
-      onError(normalizeDiagnosticError(err, isRecording ? 'Stop recording' : 'Start recording'));
+      const report = normalizeDiagnosticError(err, isRecording ? 'Stop recording' : 'Start recording');
+      setRecordingError(report.technicalLog || report.summary);
+      onError(report);
     } finally {
       setRecordingBusy(false);
     }
@@ -510,6 +514,11 @@ export function WatchControls({
             {recordingNote && (
               <p className="text-[11px] text-amber-300 mt-1.5 font-mono break-all">
                 Fallback note: {recordingNote}
+              </p>
+            )}
+            {recordingError && (
+              <p className="text-[11px] text-rose-400 mt-1.5 font-mono break-all whitespace-pre-wrap">
+                {recordingError}
               </p>
             )}
             {deviceProfile === 'xr' && (

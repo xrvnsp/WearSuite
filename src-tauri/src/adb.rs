@@ -170,6 +170,7 @@ impl AdbManager {
 
         let mut cmd = Command::new(&adb_bin);
         cmd.args(args);
+        cmd.kill_on_drop(true);
 
         #[cfg(target_os = "windows")]
         {
@@ -806,15 +807,12 @@ impl AdbManager {
                 .map(|(_, r)| r.as_str())
                 .unwrap_or("");
             let physical = sf_ids.get(i).cloned().unwrap_or_else(|| logical.clone());
-            let base_label = if i == 0 {
+            let label = if !res_hint.is_empty() {
+                format!("Display {logical} {res_hint}")
+            } else if i == 0 {
                 format!("Display {logical} (Primary)")
             } else {
                 format!("Display {logical} (XR / External)")
-            };
-            let label = if res_hint.is_empty() {
-                base_label
-            } else {
-                format!("{base_label} {res_hint}")
             };
             displays.push(DisplayInfo {
                 id: physical,
@@ -1185,6 +1183,9 @@ impl AdbManager {
 
                 let mut cmd = Command::new(&scrcpy_bin);
                 cmd.args(&args);
+                if let Some(parent) = Path::new(&scrcpy_bin).parent() {
+                    cmd.current_dir(parent);
+                }
                 cmd.env("ADB", Self::resolve_adb_binary());
                 if let Some(srv) = server_opt.as_ref() {
                     cmd.env("SCRCPY_SERVER_PATH", srv);
@@ -1233,7 +1234,7 @@ impl AdbManager {
                         });
                     }
 
-                    let _ = child.kill().await;
+                    kill_process_tree(&mut child).await;
                     let log_txt = fs::read_to_string(&log_path).unwrap_or_default().trim().to_string();
                     if !log_txt.is_empty() {
                         scrcpy_err_note = Some(log_txt);
@@ -1345,7 +1346,7 @@ impl AdbManager {
         let target_ref = session.target.as_deref();
 
         if session.is_scrcpy {
-            // Stop scrcpy-server on device via /proc/*/cmdline so scrcpy.exe receives EOF and finalizes the MP4 moov atom
+            // Stop scrcpy-server on device via fast `ps -A -o PID,ARGS` so scrcpy.exe receives EOF and finalizes the MP4 moov atom
             let _ = self
                 .run_for_target(
                     "Finalize scrcpy recording",
@@ -1354,17 +1355,19 @@ impl AdbManager {
                         "shell",
                         "sh",
                         "-c",
-                        "for p in /proc/[0-9]*; do grep -q scrcpy \"$p/cmdline\" 2>/dev/null && kill -TERM \"${p##*/}\" 2>/dev/null; done; pkill -f scrcpy 2>/dev/null",
+                        "ps -A -o PID,ARGS | while read pid args; do case \"$args\" in *com.genymobile.scrcpy*) kill -TERM \"$pid\" 2>/dev/null;; esac; done",
                     ],
                 )
                 .await;
 
-            let _ = tokio::time::timeout(
+            let waited = tokio::time::timeout(
                 std::time::Duration::from_millis(6000),
                 session.child.wait(),
             )
             .await;
-            let _ = session.child.kill().await;
+            if waited.is_err() {
+                kill_process_tree(&mut session.child).await;
+            }
 
             let log_txt = session
                 .log_path
@@ -1455,6 +1458,21 @@ impl AdbManager {
             file_size_bytes: size,
         })
     }
+}
+
+async fn kill_process_tree(child: &mut tokio::process::Child) {
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(pid) = child.id() {
+            let mut killer = Command::new("taskkill");
+            killer.args(["/F", "/T", "/PID", &pid.to_string()]);
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            killer.creation_flags(CREATE_NO_WINDOW);
+            let _ = killer.output().await;
+            return;
+        }
+    }
+    let _ = child.kill().await;
 }
 
 fn parse_battery(dump: &str) -> (u8, bool) {

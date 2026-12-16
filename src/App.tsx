@@ -82,15 +82,31 @@ export default function App() {
       try {
         const dispList = await tauriApi.getDisplays(target ?? info.target);
         setDisplays(dispList);
-        if (dispList.length > 1) {
-          activeDispId = selectedDisplayId ?? dispList[dispList.length - 1].id;
+        if (dispList.length > 0) {
+          // Prefer a real external (non-virtual) display if attached, otherwise default to Display 0
+          const extDisp = dispList.find(
+            (d, idx) =>
+              idx > 0 &&
+              !d.label.toLowerCase().includes('virtual') &&
+              !d.label.toLowerCase().includes('keyboard')
+          );
+          const preferred = extDisp ?? dispList[0];
+          const existingValid =
+            selectedDisplayId && dispList.some((d) => d.id === selectedDisplayId);
+          activeDispId = existingValid ? selectedDisplayId : preferred.id;
           setSelectedDisplayId(activeDispId);
-          setDeviceProfile('xr');
-        } else if (dispList.length === 1) {
-          activeDispId = dispList[0].id;
-          setSelectedDisplayId(activeDispId);
+
           const m = info.model.toLowerCase();
-          if (m.includes('neckband') || m.includes('xr') || m.includes('glass') || m.includes('xreal') || m.includes('viture') || m.includes('rokid')) {
+          if (
+            dispList.length > 1 ||
+            m.includes('neckband') ||
+            m.includes('v1231') ||
+            m.includes('viture') ||
+            m.includes('xr') ||
+            m.includes('glass') ||
+            m.includes('xreal') ||
+            m.includes('rokid')
+          ) {
             setDeviceProfile('xr');
           }
         }
