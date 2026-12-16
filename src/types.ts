@@ -1,5 +1,12 @@
 export type NavSection = 'dashboard' | 'apps' | 'watchfaces' | 'install' | 'controls';
 
+export type DeviceProfile = 'watch' | 'xr';
+
+export interface DisplayInfo {
+  id: string;
+  label: string;
+}
+
 export type OnboardingStep = 1 | 2 | 3 | 4 | 5;
 
 export interface DiscoveredWatch {

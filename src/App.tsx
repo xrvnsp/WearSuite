@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import {
+  Glasses,
   HardDrive,
   Package,
   RefreshCw,
@@ -10,7 +11,9 @@ import {
 } from 'lucide-react';
 import type {
   ApkMetadata,
+  DeviceProfile,
   DiagnosticReport,
+  DisplayInfo,
   InstallStage,
   NavSection,
   WatchApp,
@@ -46,31 +49,53 @@ export default function App() {
   const [liveScreenUrl, setLiveScreenUrl] = useState<string | null>(null);
   const [autoSyncScreen, setAutoSyncScreen] = useState(false);
   const [syncingScreen, setSyncingScreen] = useState(false);
+  const [deviceProfile, setDeviceProfile] = useState<DeviceProfile>('watch');
+  const [displays, setDisplays] = useState<DisplayInfo[]>([]);
+  const [selectedDisplayId, setSelectedDisplayId] = useState<string | undefined>(undefined);
 
-  const syncWatchScreen = useCallback(async (target?: string, wake = false) => {
-    setSyncingScreen(true);
-    try {
-      if (wake) {
-        await tauriApi.sendKeyevent(224, target);
-        await new Promise((resolve) => setTimeout(resolve, 600));
+  const syncWatchScreen = useCallback(
+    async (target?: string, wake = false, displayId?: string) => {
+      setSyncingScreen(true);
+      try {
+        if (wake) {
+          await tauriApi.sendKeyevent(224, target);
+          await new Promise((resolve) => setTimeout(resolve, 600));
+        }
+        const dataUrl = await tauriApi.captureScreenshot(target, displayId ?? selectedDisplayId);
+        setLiveScreenUrl(dataUrl);
+      } catch (err) {
+        if (wake) setDiagnostic(normalizeDiagnosticError(err, 'Capture device screen'));
+      } finally {
+        setSyncingScreen(false);
       }
-      const dataUrl = await tauriApi.captureScreenshot(target);
-      setLiveScreenUrl(dataUrl);
-    } catch (err) {
-      if (wake) setDiagnostic(normalizeDiagnosticError(err, 'Capture watch screen'));
-    } finally {
-      setSyncingScreen(false);
-    }
-  }, []);
+    },
+    [selectedDisplayId]
+  );
 
   const loadWatchData = useCallback(async (target?: string, initialCapture = false) => {
     try {
       const info = await tauriApi.getTelemetry(target);
       setTelemetry(info);
       setShowWizard(false);
+
+      let activeDispId: string | undefined;
+      try {
+        const dispList = await tauriApi.getDisplays(target ?? info.target);
+        setDisplays(dispList);
+        if (dispList.length > 1) {
+          activeDispId = selectedDisplayId ?? dispList[dispList.length - 1].id;
+          setSelectedDisplayId(activeDispId);
+        } else if (dispList.length === 1) {
+          activeDispId = dispList[0].id;
+          setSelectedDisplayId(activeDispId);
+        }
+      } catch {
+        // ignore display enumeration error
+      }
+
       if (initialCapture) {
         setLiveScreenUrl(null);
-        await syncWatchScreen(target ?? info.target, true);
+        await syncWatchScreen(target ?? info.target, true, activeDispId);
       }
       if (info.target.includes(':')) {
         const [ip, portStr] = info.target.split(':');
@@ -364,43 +389,108 @@ export default function App() {
                   <div className="space-y-5">
                     <div className="rounded-[22px] bg-[#151922] border border-[#252c3b] p-6 flex flex-wrap items-center justify-between gap-6">
                       <div className="flex flex-wrap items-center gap-6">
-                        {/* Live Watch Mockup (Large) */}
-                        <div className="relative w-52 h-52 shrink-0 select-none drop-shadow-[0_14px_30px_rgba(0,0,0,0.65)]">
-                          <div className="absolute inset-0 flex items-center justify-center">
-                            <div className="w-[54%] h-[54%] rounded-full bg-[#080a0f] overflow-hidden flex flex-col items-center justify-center text-center">
-                              {liveScreenUrl ? (
-                                <img
-                                  src={liveScreenUrl}
-                                  alt="Live watch screen"
-                                  className="w-full h-full object-cover"
-                                />
-                              ) : (
-                                <div className="px-2.5">
-                                  <span className="text-[9px] font-semibold uppercase tracking-wider text-emerald-400">
-                                    Connected
-                                  </span>
-                                  <div className="text-2xl font-bold text-white leading-tight mt-1">
-                                    {telemetry.batteryLevel}%
+                        {/* Live Device Mockup (Circular Watch OR Widescreen XR / Neckband) */}
+                        {deviceProfile === 'watch' ? (
+                          <div className="relative w-52 h-52 shrink-0 select-none drop-shadow-[0_14px_30px_rgba(0,0,0,0.65)]">
+                            <div className="absolute inset-0 flex items-center justify-center">
+                              <div className="w-[54%] h-[54%] rounded-full bg-[#080a0f] overflow-hidden flex flex-col items-center justify-center text-center">
+                                {liveScreenUrl ? (
+                                  <img
+                                    src={liveScreenUrl}
+                                    alt="Live watch screen"
+                                    className="w-full h-full object-cover"
+                                  />
+                                ) : (
+                                  <div className="px-2.5">
+                                    <span className="text-[9px] font-semibold uppercase tracking-wider text-emerald-400">
+                                      Connected
+                                    </span>
+                                    <div className="text-2xl font-bold text-white leading-tight mt-1">
+                                      {telemetry.batteryLevel}%
+                                    </div>
+                                    <span className="text-[9px] text-slate-400 mt-0.5 truncate block max-w-full">
+                                      {telemetry.isCharging ? 'Charging on puck' : 'On battery'}
+                                    </span>
                                   </div>
-                                  <span className="text-[9px] text-slate-400 mt-0.5 truncate block max-w-full">
-                                    {telemetry.isCharging ? 'Charging on puck' : 'On battery'}
-                                  </span>
-                                </div>
-                              )}
+                                )}
+                              </div>
                             </div>
+                            <img
+                              src={watchMockupImg}
+                              alt={telemetry.model}
+                              className="relative z-10 w-full h-full object-contain pointer-events-none"
+                            />
                           </div>
-                          <img
-                            src={watchMockupImg}
-                            alt={telemetry.model}
-                            className="relative z-10 w-full h-full object-contain pointer-events-none"
-                          />
-                        </div>
+                        ) : (
+                          <div className="w-72 h-40 shrink-0 rounded-[22px] bg-[#080a0f] border-2 border-[#2b3446] shadow-[0_14px_30px_rgba(0,0,0,0.65)] overflow-hidden relative flex items-center justify-center">
+                            {liveScreenUrl ? (
+                              <img
+                                src={liveScreenUrl}
+                                alt="Live XR viewport"
+                                className="w-full h-full object-contain"
+                              />
+                            ) : (
+                              <div className="text-center px-4">
+                                <Glasses className="w-7 h-7 text-[#0381fe] mx-auto mb-1.5" />
+                                <div className="text-xs font-semibold text-white">XR / Neckband Viewport</div>
+                                <div className="text-[11px] text-slate-400 mt-0.5">
+                                  Battery {telemetry.batteryLevel}%
+                                </div>
+                              </div>
+                            )}
+                            <span className="absolute top-2 left-2.5 text-[9px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-black/70 text-[#0381fe] border border-[#0381fe]/30">
+                              XR View
+                            </span>
+                          </div>
+                        )}
 
                         <div>
-                          <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0381fe] mb-1.5">
-                            <Watch className="w-4 h-4" />
-                            <span>Active Wireless Session</span>
+                          {/* Device Profile Switcher + Display Selector */}
+                          <div className="flex flex-wrap items-center gap-2 mb-2.5">
+                            <div className="inline-flex items-center p-0.5 rounded-xl bg-[#0e1118] border border-[#252c3b]">
+                              <button
+                                onClick={() => setDeviceProfile('watch')}
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
+                                  deviceProfile === 'watch'
+                                    ? 'bg-[#0381fe] text-white'
+                                    : 'text-slate-400 hover:text-slate-200'
+                                }`}
+                              >
+                                <Watch className="w-3 h-3" />
+                                Galaxy Watch
+                              </button>
+                              <button
+                                onClick={() => setDeviceProfile('xr')}
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
+                                  deviceProfile === 'xr'
+                                    ? 'bg-[#0381fe] text-white'
+                                    : 'text-slate-400 hover:text-slate-200'
+                                }`}
+                              >
+                                <Glasses className="w-3 h-3" />
+                                XR / Neckband
+                              </button>
+                            </div>
+
+                            {displays.length > 1 && (
+                              <select
+                                value={selectedDisplayId ?? displays[0].id}
+                                onChange={(e) => {
+                                  const id = e.target.value;
+                                  setSelectedDisplayId(id);
+                                  syncWatchScreen(telemetry.target, false, id);
+                                }}
+                                className="px-2.5 py-1 rounded-xl bg-[#0e1118] border border-[#252c3b] text-[11px] font-medium text-slate-200 focus:outline-none focus:border-[#0381fe]"
+                              >
+                                {displays.map((d) => (
+                                  <option key={d.id} value={d.id}>
+                                    {d.label}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
                           </div>
+
                           <h2 className="text-2xl font-bold text-white">{telemetry.model}</h2>
                           <p className="text-xs text-slate-400 mt-1">
                             {telemetry.androidVersion} • <code className="text-slate-300">{telemetry.target}</code>
@@ -547,6 +637,11 @@ export default function App() {
               <WatchControls
                 target={telemetry?.target}
                 isConnected={Boolean(telemetry?.connected)}
+                deviceProfile={deviceProfile}
+                onChangeProfile={setDeviceProfile}
+                displays={displays}
+                selectedDisplayId={selectedDisplayId}
+                onSelectDisplayId={setSelectedDisplayId}
                 onPushMedia={handleBrowseMedia}
                 onError={(report) => setDiagnostic(report)}
               />

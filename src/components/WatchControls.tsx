@@ -10,6 +10,7 @@ import {
   Download,
   FolderUp,
   Gauge,
+  Glasses,
   Home,
   Monitor,
   Power,
@@ -19,8 +20,15 @@ import {
   Video,
   Volume2,
   VolumeX,
+  Watch,
 } from 'lucide-react';
-import type { DiagnosticReport, RecordingResult, WatchTweaks } from '../types';
+import type {
+  DeviceProfile,
+  DiagnosticReport,
+  DisplayInfo,
+  RecordingResult,
+  WatchTweaks,
+} from '../types';
 import { normalizeDiagnosticError, tauriApi } from '../lib/tauriApi';
 import { NotoEmoji } from './NotoEmoji';
 import watchMockupImg from '../assets/watch-mockup.png';
@@ -28,6 +36,11 @@ import watchMockupImg from '../assets/watch-mockup.png';
 interface WatchControlsProps {
   target?: string;
   isConnected: boolean;
+  deviceProfile: DeviceProfile;
+  onChangeProfile: (profile: DeviceProfile) => void;
+  displays: DisplayInfo[];
+  selectedDisplayId?: string;
+  onSelectDisplayId: (id: string) => void;
   onPushMedia: () => void;
   onError: (report: DiagnosticReport) => void;
 }
@@ -35,6 +48,11 @@ interface WatchControlsProps {
 export function WatchControls({
   target,
   isConnected,
+  deviceProfile,
+  onChangeProfile,
+  displays,
+  selectedDisplayId,
+  onSelectDisplayId,
   onPushMedia,
   onError,
 }: WatchControlsProps) {
@@ -82,10 +100,10 @@ export function WatchControls({
   const handleCapture = async () => {
     setCapturing(true);
     try {
-      const dataUrl = await tauriApi.captureScreenshot(target);
+      const dataUrl = await tauriApi.captureScreenshot(target, selectedDisplayId);
       setScreenshotUrl(dataUrl);
     } catch (err) {
-      onError(normalizeDiagnosticError(err, 'Capture watch screenshot'));
+      onError(normalizeDiagnosticError(err, 'Capture device screenshot'));
     } finally {
       setCapturing(false);
     }
@@ -190,7 +208,7 @@ export function WatchControls({
 
     // Grab first real frame to lock the exact device aspect ratio (Watch 1:1 or Ultrawide)
     try {
-      const firstUrl = await tauriApi.captureScreenshot(target);
+      const firstUrl = await tauriApi.captureScreenshot(target, selectedDisplayId);
       setScreenshotUrl(firstUrl);
       const firstImg = await loadImg(firstUrl);
       const maxDim = 1280;
@@ -237,7 +255,7 @@ export function WatchControls({
     (async () => {
       while (fallbackActiveRef.current) {
         try {
-          const dataUrl = await tauriApi.captureScreenshot(target);
+          const dataUrl = await tauriApi.captureScreenshot(target, selectedDisplayId);
           if (!fallbackActiveRef.current) break;
           setScreenshotUrl(dataUrl);
           const img = await loadImg(dataUrl);
@@ -281,7 +299,7 @@ export function WatchControls({
       if (!isRecording) {
         setLastRecording(null);
         setRecordingSeconds(0);
-        const nativeOk = await tauriApi.startRecording(target);
+        const nativeOk = await tauriApi.startRecording(target, selectedDisplayId);
         if (nativeOk) {
           recordingModeRef.current = 'native';
         } else {
@@ -318,36 +336,95 @@ export function WatchControls({
     <div className="space-y-5">
       {/* Screenshot & Mockup Export */}
       <div className="rounded-[22px] bg-[#151922] border border-[#252c3b] p-6 flex flex-wrap items-center justify-between gap-6">
-        <div className="flex items-center gap-5">
-          <div className="relative w-36 h-36 shrink-0 select-none">
-            <div className="absolute inset-0 flex items-center justify-center">
-              <div className="w-[54%] h-[54%] rounded-full bg-[#080a0f] overflow-hidden flex items-center justify-center">
-                {screenshotUrl ? (
-                  <img
-                    src={screenshotUrl}
-                    alt="Watch screenshot"
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <NotoEmoji code="1f4f8" fallback="📸" size={28} />
-                )}
+        <div className="flex flex-wrap items-center gap-5">
+          {deviceProfile === 'watch' ? (
+            <div className="relative w-36 h-36 shrink-0 select-none">
+              <div className="absolute inset-0 flex items-center justify-center">
+                <div className="w-[54%] h-[54%] rounded-full bg-[#080a0f] overflow-hidden flex items-center justify-center">
+                  {screenshotUrl ? (
+                    <img
+                      src={screenshotUrl}
+                      alt="Watch screenshot"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <NotoEmoji code="1f4f8" fallback="📸" size={28} />
+                  )}
+                </div>
               </div>
+              <img
+                src={watchMockupImg}
+                alt="Watch frame"
+                className="relative z-10 w-full h-full object-contain pointer-events-none"
+              />
             </div>
-            <img
-              src={watchMockupImg}
-              alt="Watch frame"
-              className="relative z-10 w-full h-full object-contain pointer-events-none"
-            />
-          </div>
+          ) : (
+            <div className="w-60 h-32 shrink-0 rounded-[18px] bg-[#080a0f] border-2 border-[#2b3446] overflow-hidden flex items-center justify-center">
+              {screenshotUrl ? (
+                <img
+                  src={screenshotUrl}
+                  alt="XR viewport screenshot"
+                  className="w-full h-full object-contain"
+                />
+              ) : (
+                <NotoEmoji code="1f4f8" fallback="📸" size={28} />
+              )}
+            </div>
+          )}
 
           <div>
+            <div className="flex flex-wrap items-center gap-2 mb-2">
+              <div className="inline-flex items-center p-0.5 rounded-xl bg-[#0e1118] border border-[#252c3b]">
+                <button
+                  onClick={() => onChangeProfile('watch')}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
+                    deviceProfile === 'watch'
+                      ? 'bg-[#0381fe] text-white'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <Watch className="w-3 h-3" />
+                  Galaxy Watch
+                </button>
+                <button
+                  onClick={() => onChangeProfile('xr')}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
+                    deviceProfile === 'xr'
+                      ? 'bg-[#0381fe] text-white'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <Glasses className="w-3 h-3" />
+                  XR / Neckband
+                </button>
+              </div>
+
+              {displays.length > 0 && (
+                <select
+                  value={selectedDisplayId ?? displays[0].id}
+                  onChange={(e) => onSelectDisplayId(e.target.value)}
+                  className="px-2.5 py-1 rounded-xl bg-[#0e1118] border border-[#252c3b] text-[11px] font-medium text-slate-200 focus:outline-none focus:border-[#0381fe]"
+                  title="Select which Android display to capture & record"
+                >
+                  {displays.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.label}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
             <h3 className="text-base font-bold text-white flex items-center gap-2">
               <Camera className="w-4 h-4 text-[#0381fe]" />
-              Watch Screenshot &amp; Mockup Export
+              {deviceProfile === 'watch'
+                ? 'Watch Screenshot & Mockup Export'
+                : 'XR Viewport Capture & Export'}
             </h3>
             <p className="text-xs text-slate-400 mt-1 max-w-md">
-              Capture your watch screen over Wi-Fi and export either the raw PNG or framed inside
-              the Galaxy Watch mockup.
+              {deviceProfile === 'watch'
+                ? 'Capture your watch screen over Wi-Fi and export either the raw PNG or framed inside the Galaxy Watch mockup.'
+                : 'Select your XR / External display above to capture or record the live XR viewport instead of Display 0.'}
             </p>
             <div className="mt-4 flex flex-wrap items-center gap-2.5">
               <button
@@ -361,13 +438,15 @@ export function WatchControls({
 
               {screenshotUrl && (
                 <>
-                  <button
-                    onClick={handleDownloadFramedMockup}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1c222e] hover:bg-[#252c3b] text-xs font-medium text-slate-200"
-                  >
-                    <Download className="w-3.5 h-3.5 text-emerald-400" />
-                    Save Mockup PNG
-                  </button>
+                  {deviceProfile === 'watch' && (
+                    <button
+                      onClick={handleDownloadFramedMockup}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1c222e] hover:bg-[#252c3b] text-xs font-medium text-slate-200"
+                    >
+                      <Download className="w-3.5 h-3.5 text-emerald-400" />
+                      Save Mockup PNG
+                    </button>
+                  )}
                   <button
                     onClick={handleDownloadRaw}
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1c222e] hover:bg-[#252c3b] text-xs font-medium text-slate-200"
@@ -522,7 +601,13 @@ export function WatchControls({
           <div />
           <button
             disabled={!isConnected}
-            onClick={() => sendControl('Swipe Up', () => tauriApi.sendSwipe(225, 360, 225, 100, 200, target))}
+            onClick={() =>
+              sendControl('Swipe Up', () =>
+                deviceProfile === 'watch'
+                  ? tauriApi.sendSwipe(225, 360, 225, 100, 200, target)
+                  : tauriApi.sendSwipe(960, 820, 960, 240, 220, target)
+              )
+            }
             className="h-10 rounded-xl bg-[#1c222e] hover:bg-[#0381fe] text-slate-200 hover:text-white flex items-center justify-center transition-colors disabled:opacity-40"
             title="Swipe Up"
           >
@@ -532,7 +617,13 @@ export function WatchControls({
 
           <button
             disabled={!isConnected}
-            onClick={() => sendControl('Swipe Left', () => tauriApi.sendSwipe(360, 225, 100, 225, 200, target))}
+            onClick={() =>
+              sendControl('Swipe Left', () =>
+                deviceProfile === 'watch'
+                  ? tauriApi.sendSwipe(360, 225, 100, 225, 200, target)
+                  : tauriApi.sendSwipe(1440, 540, 480, 540, 220, target)
+              )
+            }
             className="h-10 rounded-xl bg-[#1c222e] hover:bg-[#0381fe] text-slate-200 hover:text-white flex items-center justify-center transition-colors disabled:opacity-40"
             title="Swipe Left"
           >
@@ -540,7 +631,13 @@ export function WatchControls({
           </button>
           <button
             disabled={!isConnected}
-            onClick={() => sendControl('Tap Center', () => tauriApi.sendSwipe(225, 225, 225, 225, 50, target))}
+            onClick={() =>
+              sendControl('Tap Center', () =>
+                deviceProfile === 'watch'
+                  ? tauriApi.sendSwipe(225, 225, 225, 225, 50, target)
+                  : tauriApi.sendSwipe(960, 540, 960, 540, 50, target)
+              )
+            }
             className="h-10 rounded-xl bg-[#0381fe]/20 hover:bg-[#0381fe] text-[#0381fe] hover:text-white flex items-center justify-center transition-colors disabled:opacity-40"
             title="Tap Center"
           >
@@ -548,7 +645,13 @@ export function WatchControls({
           </button>
           <button
             disabled={!isConnected}
-            onClick={() => sendControl('Swipe Right', () => tauriApi.sendSwipe(100, 225, 360, 225, 200, target))}
+            onClick={() =>
+              sendControl('Swipe Right', () =>
+                deviceProfile === 'watch'
+                  ? tauriApi.sendSwipe(100, 225, 360, 225, 200, target)
+                  : tauriApi.sendSwipe(480, 540, 1440, 540, 220, target)
+              )
+            }
             className="h-10 rounded-xl bg-[#1c222e] hover:bg-[#0381fe] text-slate-200 hover:text-white flex items-center justify-center transition-colors disabled:opacity-40"
             title="Swipe Right"
           >
@@ -558,7 +661,13 @@ export function WatchControls({
           <div />
           <button
             disabled={!isConnected}
-            onClick={() => sendControl('Swipe Down', () => tauriApi.sendSwipe(225, 100, 225, 360, 200, target))}
+            onClick={() =>
+              sendControl('Swipe Down', () =>
+                deviceProfile === 'watch'
+                  ? tauriApi.sendSwipe(225, 100, 225, 360, 200, target)
+                  : tauriApi.sendSwipe(960, 240, 960, 820, 220, target)
+              )
+            }
             className="h-10 rounded-xl bg-[#1c222e] hover:bg-[#0381fe] text-slate-200 hover:text-white flex items-center justify-center transition-colors disabled:opacity-40"
             title="Swipe Down"
           >

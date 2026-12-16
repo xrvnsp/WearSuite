@@ -3,6 +3,7 @@ import type {
   ApkMetadata,
   DiagnosticReport,
   DiscoveredWatch,
+  DisplayInfo,
   RecordingResult,
   RemovedSystemApp,
   SavedWatchProfile,
@@ -289,18 +290,27 @@ export const tauriApi = {
     return invoke<void>('close_apkmirror_webview');
   },
 
-  async captureScreenshot(target?: string): Promise<string> {
+  async getDisplays(target?: string): Promise<DisplayInfo[]> {
+    if (!isTauriRuntime()) {
+      return [
+        { id: '0', label: 'Display 0 (Primary)' },
+        { id: '2', label: 'Display 1 (XR / External)' },
+      ];
+    }
+    return invoke<DisplayInfo[]>('get_device_displays', { target });
+  },
+
+  async captureScreenshot(target?: string, displayId?: string): Promise<string> {
     if (!isTauriRuntime()) {
       await delay(400);
-      // 1x1 dark watch preview placeholder SVG data URL for browser mock mode
       return (
         'data:image/svg+xml;utf8,' +
         encodeURIComponent(
-          '<svg xmlns="http://www.w3.org/2000/svg" width="450" height="450"><rect width="450" height="450" fill="#080a0f"/><text x="225" y="210" text-anchor="middle" fill="#0381fe" font-family="sans-serif" font-size="28" font-weight="bold">12:45</text><text x="225" y="255" text-anchor="middle" fill="#cbd5e1" font-family="sans-serif" font-size="18">Galaxy Watch Screen</text></svg>'
+          '<svg xmlns="http://www.w3.org/2000/svg" width="450" height="450"><rect width="450" height="450" fill="#080a0f"/><text x="225" y="210" text-anchor="middle" fill="#0381fe" font-family="sans-serif" font-size="28" font-weight="bold">12:45</text><text x="225" y="255" text-anchor="middle" fill="#cbd5e1" font-family="sans-serif" font-size="18">Device Screen</text></svg>'
         )
       );
     }
-    return invoke<string>('capture_watch_screenshot', { target });
+    return invoke<string>('capture_watch_screenshot', { target, displayId });
   },
 
   async getWatchTweaks(target?: string): Promise<WatchTweaks> {
@@ -369,12 +379,12 @@ export const tauriApi = {
     return invoke<Record<string, string>>('get_installed_versions', { packages, target });
   },
 
-  async startRecording(target?: string): Promise<boolean> {
+  async startRecording(target?: string, displayId?: string): Promise<boolean> {
     if (!isTauriRuntime()) {
       await delay(250);
       return false;
     }
-    return invoke<boolean>('start_watch_recording', { target });
+    return invoke<boolean>('start_watch_recording', { target, displayId });
   },
 
   async stopRecording(): Promise<RecordingResult> {

@@ -4,8 +4,8 @@ mod mdns;
 mod oem_updates;
 
 use adb::{
-    AdbManager, ApkMetadata, RecordingResult, RemovedSystemApp, SavedWatchProfile, WatchApp,
-    WatchTelemetry, WatchTweaks,
+    AdbManager, ApkMetadata, DisplayInfo, RecordingResult, RemovedSystemApp, SavedWatchProfile,
+    WatchApp, WatchTelemetry, WatchTweaks,
 };
 use diagnostics::DiagnosticReport;
 use mdns::DiscoveredWatch;
@@ -212,11 +212,22 @@ async fn close_apkmirror_webview(app: tauri::AppHandle) -> Result<(), Diagnostic
 }
 
 #[tauri::command]
+async fn get_device_displays(
+    state: State<'_, AdbManager>,
+    target: Option<String>,
+) -> Result<Vec<DisplayInfo>, DiagnosticReport> {
+    state.get_displays(target.as_deref()).await
+}
+
+#[tauri::command]
 async fn capture_watch_screenshot(
     state: State<'_, AdbManager>,
     target: Option<String>,
+    display_id: Option<String>,
 ) -> Result<String, DiagnosticReport> {
-    state.capture_screenshot(target.as_deref()).await
+    state
+        .capture_screenshot(target.as_deref(), display_id.as_deref())
+        .await
 }
 
 #[tauri::command]
@@ -279,8 +290,11 @@ async fn get_installed_versions(
 async fn start_watch_recording(
     state: State<'_, AdbManager>,
     target: Option<String>,
+    display_id: Option<String>,
 ) -> Result<bool, DiagnosticReport> {
-    state.start_recording(target.as_deref()).await
+    state
+        .start_recording(target.as_deref(), display_id.as_deref())
+        .await
 }
 
 #[tauri::command]
@@ -442,6 +456,7 @@ pub fn run() {
             open_apkmirror_webview,
             close_apkmirror_webview,
             find_recent_downloaded_apk,
+            get_device_displays,
             capture_watch_screenshot,
             get_watch_tweaks,
             set_watch_density,

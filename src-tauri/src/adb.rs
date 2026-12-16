@@ -77,6 +77,13 @@ pub struct RecordingResult {
     pub file_size_bytes: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DisplayInfo {
+    pub id: String,
+    pub label: String,
+}
+
 struct RecordingSession {
     child: tokio::process::Child,
     target: Option<String>,
@@ -646,7 +653,86 @@ impl AdbManager {
         .await
     }
 
-    pub async fn capture_screenshot(&self, target: Option<&str>) -> Result<String, DiagnosticReport> {
+    pub async fn get_displays(
+        &self,
+        target: Option<&str>,
+    ) -> Result<Vec<DisplayInfo>, DiagnosticReport> {
+        let mut displays: Vec<DisplayInfo> = Vec::new();
+
+        // Try `dumpsys SurfaceFlinger --display-id` first (lists exact physical/virtual display IDs for screencap -d)
+        if let Ok(sf_out) = self
+            .run_for_target(
+                "List displays",
+                target,
+                &["shell", "dumpsys", "SurfaceFlinger", "--display-id"],
+            )
+            .await
+        {
+            for line in sf_out.lines() {
+                let trimmed = line.trim();
+                if let Some(rest) = trimmed.strip_prefix("Display ") {
+                    let id_part = rest.split_whitespace().next().unwrap_or("");
+                    if !id_part.is_empty() && id_part.chars().all(|c| c.is_ascii_digit()) {
+                        let idx = displays.len();
+                        let label = if idx == 0 {
+                            format!("Display {idx} (Primary)")
+                        } else {
+                            format!("Display {idx} (XR / External)")
+                        };
+                        if !displays.iter().any(|d| d.id == id_part) {
+                            displays.push(DisplayInfo {
+                                id: id_part.to_string(),
+                                label,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        // Fallback to `cmd display get-displays` if SurfaceFlinger --display-id returned nothing
+        if displays.is_empty() {
+            if let Ok(cmd_out) = self
+                .run_for_target("List displays", target, &["shell", "cmd", "display", "get-displays"])
+                .await
+            {
+                for line in cmd_out.lines() {
+                    let trimmed = line.trim();
+                    if let Some(rest) = trimmed.strip_prefix("Display id ") {
+                        let id_part = rest.split(':').next().unwrap_or("").trim();
+                        if !id_part.is_empty() && id_part.chars().all(|c| c.is_ascii_digit()) {
+                            let label = if id_part == "0" {
+                                "Display 0 (Primary)".to_string()
+                            } else {
+                                format!("Display {id_part} (XR / External)")
+                            };
+                            if !displays.iter().any(|d| d.id == id_part) {
+                                displays.push(DisplayInfo {
+                                    id: id_part.to_string(),
+                                    label,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if displays.is_empty() {
+            displays.push(DisplayInfo {
+                id: "0".to_string(),
+                label: "Display 0 (Default)".to_string(),
+            });
+        }
+
+        Ok(displays)
+    }
+
+    pub async fn capture_screenshot(
+        &self,
+        target: Option<&str>,
+        display_id: Option<&str>,
+    ) -> Result<String, DiagnosticReport> {
         let _guard = self.lock.lock().await;
         let adb_bin = Self::resolve_adb_binary();
         let resolved = match target {
@@ -654,12 +740,21 @@ impl AdbManager {
             _ => self.active_target.lock().await.clone(),
         };
 
-        let mut cmd = Command::new(&adb_bin);
+        let mut args: Vec<String> = Vec::new();
         if let Some(t) = resolved {
-            cmd.args(["-s", &t, "exec-out", "screencap", "-p"]);
-        } else {
-            cmd.args(["exec-out", "screencap", "-p"]);
+            args.push("-s".into());
+            args.push(t);
         }
+        args.push("exec-out".into());
+        args.push("screencap".into());
+        if let Some(d) = display_id.filter(|s| !s.trim().is_empty()) {
+            args.push("-d".into());
+            args.push(d.to_string());
+        }
+        args.push("-p".into());
+
+        let mut cmd = Command::new(&adb_bin);
+        cmd.args(&args);
 
         #[cfg(target_os = "windows")]
         {
@@ -838,7 +933,11 @@ impl AdbManager {
         Ok(versions)
     }
 
-    pub async fn start_recording(&self, target: Option<&str>) -> Result<bool, DiagnosticReport> {
+    pub async fn start_recording(
+        &self,
+        target: Option<&str>,
+        display_id: Option<&str>,
+    ) -> Result<bool, DiagnosticReport> {
         let mut rec_guard = self.recording.lock().await;
         if rec_guard.is_some() {
             return Err(DiagnosticReport::from_adb_error(
@@ -863,12 +962,25 @@ impl AdbManager {
 
         let remote_path = "/data/local/tmp/wearsuite_rec.mp4".to_string();
         let adb_bin = Self::resolve_adb_binary();
-        let mut cmd = Command::new(&adb_bin);
+        let mut args: Vec<String> = Vec::new();
         if let Some(ref t) = resolved {
-            cmd.args(["-s", t, "shell", "screenrecord", "--bit-rate", "4000000", &remote_path]);
-        } else {
-            cmd.args(["shell", "screenrecord", "--bit-rate", "4000000", &remote_path]);
+            args.push("-s".into());
+            args.push(t.clone());
         }
+        args.extend([
+            "shell".into(),
+            "screenrecord".into(),
+            "--bit-rate".into(),
+            "4000000".into(),
+        ]);
+        if let Some(d) = display_id.filter(|s| !s.trim().is_empty()) {
+            args.push("--display-id".into());
+            args.push(d.to_string());
+        }
+        args.push(remote_path.clone());
+
+        let mut cmd = Command::new(&adb_bin);
+        cmd.args(&args);
         cmd.stdout(std::process::Stdio::piped());
         cmd.stderr(std::process::Stdio::piped());
 
