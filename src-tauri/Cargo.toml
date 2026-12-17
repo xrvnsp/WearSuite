@@ -1,7 +1,7 @@
 [package]
 name = "wearsuite"
 version = "0.1.0"
-description = "Wi-Fi Companion for Galaxy Watch & Wear OS"
+description = "Wi-Fi Companion for Galaxy Watch & XR Glasses"
 authors = ["WearSuite"]
 edition = "2021"
 

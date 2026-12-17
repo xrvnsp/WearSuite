@@ -2,9 +2,9 @@
   <img src="src-tauri/icons/icon.png" alt="WearSuite Icon" width="96" height="96" />
 </p>
 
-# WearSuite — Wi-Fi Companion for Galaxy Watch & Wear OS
+# WearSuite — Wi-Fi Companion for Galaxy Watch & XR Glasses
 
-> A lightweight, One UI–inspired desktop companion for Samsung Galaxy Watch (Wear OS 3/4/5+) built with **Tauri v2**, **React 18**, **TypeScript**, **Tailwind CSS**, and **Rust**.
+> A lightweight, One UI–inspired desktop companion for Samsung Galaxy Watch (Wear OS 3/4/5+) and Android XR glasses, built with **Tauri v2**, **React 18**, **TypeScript**, **Tailwind CSS**, and **Rust**.
 
 **Repository:** [github.com/xrvnsp/WearSuite](https://github.com/xrvnsp/WearSuite)  
 **Platform:** Windows (x64 MSI & NSIS Installer)  
@@ -16,7 +16,7 @@
 
 Managing apps, sideloading APKs, or safely disabling bloatware on a Wear OS smartwatch typically requires installing Android Platform Tools, finding the watch's dynamic IP and rotating Wireless Debugging port, and typing raw `adb` commands in a terminal.
 
-**WearSuite** replaces that entire command-line workflow with a native desktop app featuring zero-config mDNS discovery, a guided circular-watch onboarding wizard, drag-and-drop APK/split-bundle sideloading, live watch screen mirroring, and reversible system app management.
+**WearSuite** replaces that entire command-line workflow with a native desktop app featuring zero-config mDNS discovery, a guided setup for watches and neckbands, drag-and-drop APK/split-bundle sideloading, live screen sync, XR glasses recording, and reversible system app management.
 
 ---
 
@@ -41,6 +41,11 @@ Managing apps, sideloading APKs, or safely disabling bloatware on a Wear OS smar
 - **Plain-English Diagnostics (`diagnostics.rs`):** Translates raw ADB errors (watch Wi-Fi sleep, expired 6-digit pairing codes, ABI mismatches, insufficient storage) into actionable recovery checklists with collapsible technical logs.
 - **OEM Watchfaces & Watch Tweaks:** Includes a curated catalog of Samsung and Google Pixel Watch faces with an embedded APKMirror webview + `Downloads` auto-installer, plus Display DPI (`wm density`) and UI animation scale controls.
 
+### 5. XR Glasses Recording
+- **Steady 60 fps (`framepump/`):** VITURE draws straight into the on-screen buffer, so Android does not see new frames and an ordinary recording drops below 10 fps. A tiny on-device helper keeps the screen refreshing, which raised it to about 59 fps.
+- **Tear Removal (`detear.rs`):** The glasses draw each frame in two halves at 90 Hz while Android records at 60 Hz, so many frames are caught half-updated. The 30 fps option scores every frame for tearing and keeps the best evenly spaced ones, using Windows Media Foundation.
+- **Disconnect Alerts:** Detects when a device drops off the Wi-Fi, notifies the user, and saves a running recording.
+
 ---
 
 ## Architecture
@@ -53,9 +58,11 @@ wearbridge/
 │   └── components/             # OnboardingWizard, AppManager, OemWatchfaces, WatchControls
 └── src-tauri/                  # Rust Tauri v2 Backend
     ├── binaries/               # Bundled adb.exe sidecar & WinUSB DLLs
+    ├── framepump/              # On-device helper for steady glasses recording
     └── src/
         ├── mdns.rs             # Async mDNS discovery for Wear OS Wireless Debugging
         ├── adb.rs              # Serialized ADB runner, AXML parser, split-APK & screenshot engine
+        ├── detear.rs           # Removes torn frames from glasses recordings
         ├── diagnostics.rs      # Human-readable ADB error translator
         └── lib.rs              # Tauri command handlers & embedded webview controls
 ```
@@ -64,10 +71,28 @@ wearbridge/
 
 ## Screenshots
 
-| Guided Onboarding | Live Dashboard |
-| :---: | :---: |
-| ![Onboarding](docs/screenshots/onboarding.png) | ![Dashboard](docs/screenshots/dashboard.png) |
+### XR Glasses & Neckband
 
-| OEM Watchfaces | Watch Controls & Tweaks |
+| Recording at 60 or 30 fps | Neckband Dashboard |
 | :---: | :---: |
-| ![OEM Watchfaces](docs/screenshots/watchfaces.png) | ![Watch Controls](docs/screenshots/controls.png) |
+| ![Glasses recording](docs/screenshots/neckband-recording.png) | ![Neckband dashboard](docs/screenshots/neckband-dashboard.png) |
+
+| Guided Neckband Setup | Disconnect Alert |
+| :---: | :---: |
+| ![Neckband setup](docs/screenshots/neckband-onboarding.png) | ![Disconnect alert](docs/screenshots/disconnected.png) |
+
+### Galaxy Watch
+
+| Guided Watch Setup | Dashboard & Live Watch Screen |
+| :---: | :---: |
+| ![Watch setup](docs/screenshots/onboarding.png) | ![Dashboard](docs/screenshots/dashboard.png) |
+
+| Watch Controls & Screenshot Export | App Manager |
+| :---: | :---: |
+| ![Watch Controls](docs/screenshots/controls.png) | ![App Manager](docs/screenshots/apps.png) |
+
+| OEM Watchfaces |
+| :---: |
+| ![OEM Watchfaces](docs/screenshots/watchfaces.png) |
+
+*Screenshots use example devices and data.*
