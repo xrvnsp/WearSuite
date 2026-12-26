@@ -265,12 +265,19 @@ impl AdbManager {
         code: &str,
     ) -> Result<String, DiagnosticReport> {
         let addr = format!("{ip}:{port}");
-        self.run_adb("Pair watch", &["pair", &addr, code]).await
+        let output = self.run_adb("Pair watch", &["pair", &addr, code]).await?;
+        if !output.contains("Successfully paired to") {
+            return Err(DiagnosticReport::from_adb_error("Pair watch", &output));
+        }
+        Ok(output)
     }
 
     pub async fn connect_watch(&self, ip: &str, port: u16) -> Result<String, DiagnosticReport> {
         let addr = format!("{ip}:{port}");
         let res = self.run_adb("Connect watch", &["connect", &addr]).await?;
+        if !res.lines().any(|line| line.starts_with("connected to ") || line.starts_with("already connected to ")) {
+            return Err(DiagnosticReport::from_adb_error("Connect watch", &res));
+        }
         let mut active = self.active_target.lock().await;
         *active = Some(addr);
         Ok(res)

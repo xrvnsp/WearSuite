@@ -27,7 +27,21 @@ impl DiagnosticReport {
             };
         }
 
-        if lower.contains("wrong password") || lower.contains("protocol fault") || lower.contains("failed to pair") {
+        if action == "Pair watch" && !lower.contains("wrong password") && !lower.contains("invalid pairing code") {
+            return Self {
+                code: "PAIRING_FAILED".into(),
+                title: "ADB could not confirm pairing".into(),
+                summary: "Check the pairing port and code together. The port can change when you reopen the pairing screen.".into(),
+                steps: vec![
+                    "If this PC already appears under Paired devices, go back and connect using the main Wireless debugging port.".into(),
+                    "Otherwise open Pair new device and enter both the displayed port and six digits. Keep that screen open.".into(),
+                    "Check that both devices can communicate over the same Wi-Fi network.".into(),
+                ],
+                technical_log: format!("[{action}]\n{raw_output}"),
+            };
+        }
+
+        if lower.contains("wrong password") || lower.contains("invalid pairing code") {
             return Self {
                 code: "PAIRING_CODE_INVALID".into(),
                 title: "6-digit pairing code expired or mismatched".into(),
