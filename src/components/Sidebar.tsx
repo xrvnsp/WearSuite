@@ -1,3 +1,4 @@
+import { ReleaseCheck } from './ReleaseCheck';
 import { LayoutDashboard, Package, UploadCloud, Sliders, Sparkles, Wifi } from 'lucide-react';
 import type { DeviceProfile, NavSection } from '../types';
 import appIcon from '../../src-tauri/icons/icon.png';
@@ -62,6 +63,7 @@ export function Sidebar({ activeSection, onSelect, deviceProfile, isConnected }:
             ? 'Drop any .apk or .apkm anywhere to sideload.'
             : `Pair your ${isXr ? 'neckband' : 'watch'} wirelessly without typing ADB commands.`}
         </p>
+        <ReleaseCheck />
       </div>
     </aside>
   );

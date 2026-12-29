@@ -34,6 +34,16 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      - name: Match the installed version to the GitHub release tag
+        shell: pwsh
+        run: |
+          $path = 'src-tauri/tauri.conf.json'
+          $config = Get-Content $path -Raw
+          $version = "0.1.$env:GITHUB_RUN_NUMBER"
+          $config = $config.Replace('"version": "0.1.0"', ('"version": "' + $version + '"'))
+          if (($config | ConvertFrom-Json).version -ne $version) { throw 'Version mismatch' }
+          Set-Content $path $config -Encoding utf8NoBOM
+
       - name: Build and publish GitHub Release
         uses: tauri-apps/tauri-action@v0
         env:
@@ -45,7 +55,7 @@ jobs:
             Automated Windows x64 release of **WearSuite** (commit `${{ github.sha }}`).
 
             ### Included
-            - `WearSuite_0.1.0_x64-setup.exe` (NSIS installer with bundled `adb.exe`)
-            - `WearSuite_0.1.0_x64_en-US.msi` (MSI installer with bundled `adb.exe`)
+            - `WearSuite_0.1.${{ github.run_number }}_x64-setup.exe` (NSIS installer with bundled `adb.exe`)
+            - `WearSuite_0.1.${{ github.run_number }}_x64_en-US.msi` (MSI installer with bundled `adb.exe`)
           releaseDraft: false
           prerelease: false
