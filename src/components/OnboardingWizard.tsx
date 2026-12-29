@@ -26,7 +26,7 @@ export function OnboardingWizard({ deviceProfile, onConnected, onError }: Onboar
   const [step, setStep] = useState<OnboardingStep>(1);
   const [scanning, setScanning] = useState(false);
   const [watches, setWatches] = useState<DiscoveredWatch[]>([]);
-  const [selectedWatch, setSelectedWatch] = useState<DiscoveredWatch | null>(null);
+  const [paired, setPaired] = useState(false);
 
   const [manualMode, setManualMode] = useState(false);
   const [manualIp, setManualIp] = useState('');
@@ -38,6 +38,11 @@ export function OnboardingWizard({ deviceProfile, onConnected, onError }: Onboar
   const [pairingBusy, setPairingBusy] = useState(false);
   const [pcWifiSsid, setPcWifiSsid] = useState<string | null>(null);
   const [loadingWifi, setLoadingWifi] = useState(false);
+  const pairPort = Number(manualPort);
+  const validPort = (port: number) => Number.isInteger(port) && port > 0 && port <= 65535;
+  const canSubmit = manualIp.trim() && validPort(pairPort) &&
+    (paired || digits.join('').length === 6) &&
+    (!connectPort || (validPort(Number(connectPort)) && Number(connectPort) !== pairPort));
 
   const refreshPcWifi = async () => {
     setLoadingWifi(true);
@@ -113,32 +118,31 @@ export function OnboardingWizard({ deviceProfile, onConnected, onError }: Onboar
 
   const handlePairAndConnect = async () => {
     const code = digits.join('');
-    const ip = selectedWatch?.ip || manualIp.trim();
-    const pairPort = selectedWatch?.port || Number(manualPort);
-
-    if (!ip || !pairPort || code.length !== 6) return;
+    const ip = manualIp.trim();
+    if (!canSubmit || pairingBusy) return;
 
     setPairingBusy(true);
+    let connectedStage = paired;
     try {
-      await tauriApi.pairWatch(ip, pairPort, code);
+      if (!paired) {
+        await tauriApi.pairWatch(ip, pairPort, code);
+        setPaired(true);
+        connectedStage = true;
+        setDigits(Array(6).fill(''));
+      }
 
       let targetPort = Number(connectPort);
       if (!targetPort) {
         const refreshed = await tauriApi.scanWatches(2500);
-        const conn = refreshed.find((w) => w.ip === ip && w.serviceType === 'connect');
-        if (conn) targetPort = conn.port;
+        const conn = refreshed.find((w) => w.ip === ip && w.serviceType === 'connect' && w.port !== pairPort);
+        if (!conn) return;
+        targetPort = conn.port;
       }
-
-      if (targetPort) {
-        await tauriApi.connectWatch(ip, targetPort);
-        setStep(5);
-        setTimeout(() => onConnected(`${ip}:${targetPort}`), 900);
-      } else {
-        setStep(5);
-        setTimeout(() => onConnected(`${ip}:${pairPort}`), 900);
-      }
+      await tauriApi.connectWatch(ip, targetPort);
+      setStep(5);
+      setTimeout(() => onConnected(`${ip}:${targetPort}`), 900);
     } catch (err) {
-      onError(normalizeDiagnosticError(err, 'Pair watch'));
+      onError(normalizeDiagnosticError(err, connectedStage ? 'Connect watch' : 'Pair watch'));
     } finally {
       setPairingBusy(false);
     }
@@ -182,7 +186,7 @@ export function OnboardingWizard({ deviceProfile, onConnected, onError }: Onboar
           return (
             <button
               key={item.step}
-              onClick={() => item.step < 5 && setStep(item.step)}
+              onClick={() => !pairingBusy && item.step < 5 && (item.step !== 4 || step === 4) && setStep(item.step)}
               className="flex items-center gap-2 text-left group"
             >
               <span
@@ -330,7 +334,7 @@ export function OnboardingWizard({ deviceProfile, onConnected, onError }: Onboar
                   Back
                 </button>
                 <button
-                  onClick={() => setStep(3)}
+                  disabled={pairingBusy} onClick={() => setStep(3)}
                   className="inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-[#0381fe] hover:bg-[#1a8eff] text-sm font-semibold text-white"
                 >
                   Scan Wi-Fi Network
@@ -416,8 +420,12 @@ export function OnboardingWizard({ deviceProfile, onConnected, onError }: Onboar
                     {w.serviceType === 'pairing' ? (
                       <button
                         onClick={() => {
-                          setSelectedWatch(w);
+                          setManualIp(w.ip);
+                          setManualPort(String(w.port));
                           setManualMode(false);
+                          setPaired(false);
+                          setConnectPort('');
+                          setDigits(Array(6).fill(''));
                           setStep(4);
                         }}
                         className="px-4 py-2 rounded-xl bg-[#0381fe] hover:bg-[#1a8eff] text-xs font-semibold text-white whitespace-nowrap shrink-0"
@@ -466,7 +474,10 @@ export function OnboardingWizard({ deviceProfile, onConnected, onError }: Onboar
                     <div className="flex items-center gap-2">
                       <button
                         onClick={() => {
-                          setSelectedWatch(null);
+
+                          setPaired(false);
+                          setConnectPort('');
+                          setDigits(Array(6).fill(''));
                           setStep(4);
                         }}
                         disabled={!manualIp || !manualPort}
@@ -504,15 +515,17 @@ export function OnboardingWizard({ deviceProfile, onConnected, onError }: Onboar
                 <span className="text-xs font-semibold uppercase tracking-wider text-[#0381fe]">
                   Step 4 of 5
                 </span>
-                <h2 className="text-2xl font-bold text-white mt-1">Enter 6-Digit Pairing Code</h2>
-                <p className="text-sm text-slate-300 mt-1">
-                  Target:{' '}
-                  <code className="font-mono text-white">
-                    {selectedWatch ? `${selectedWatch.ip}:${selectedWatch.port}` : `${manualIp}:${manualPort}`}
-                  </code>
-                </p>
+                <h2 className="text-2xl font-bold text-white mt-1">{paired ? 'Paired — connect to device' : 'Enter 6-Digit Pairing Code'}</h2>
+                <p className="text-sm text-slate-300 mt-1">Target: {manualIp}</p>
               </div>
 
+              {!paired && <>
+                <label className="block text-sm text-slate-300">
+                  Pairing port from “Pair new device” — update it with each new code
+                  <input type="number" min={1} max={65535} value={manualPort} disabled={pairingBusy}
+                    onChange={(e) => setManualPort(e.target.value)}
+                    className="block mt-2 w-48 px-3 py-2 rounded-xl bg-[#0e1118] text-white" />
+                </label>
               <div className="flex items-center gap-2.5 py-2">
                 {digits.map((digit, idx) => (
                   <input
@@ -529,16 +542,18 @@ export function OnboardingWizard({ deviceProfile, onConnected, onError }: Onboar
                     className="w-12 h-14 text-center text-xl font-bold font-mono rounded-2xl bg-[#0e1118] border border-[#252c3b] text-white focus:outline-none focus:border-[#0381fe] focus:ring-2 focus:ring-[#0381fe]/30"
                   />
                 ))}
-              </div>
+              </div></>}
 
               <div>
                 <label className="block text-xs text-slate-400 mb-1.5">
-                  Optional: Main Wireless Debugging connect port (auto-detected if left blank)
+                  {paired ? 'Enter the port on the main Wireless debugging screen or leave blank to scan again.'
+                    : 'Optional: Main Wireless debugging port (auto-detected if blank)'}
+                  {connectPort && Number(connectPort) === pairPort && ' Use a different port from the pairing port.'}
                 </label>
                 <input
                   type="number"
                   placeholder="e.g. 37429"
-                  value={connectPort}
+                  disabled={pairingBusy} value={connectPort}
                   onChange={(e) => setConnectPort(e.target.value)}
                   className="w-48 px-3 py-2 rounded-xl bg-[#0e1118] border border-[#252c3b] text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#0381fe]"
                 />
@@ -546,7 +561,7 @@ export function OnboardingWizard({ deviceProfile, onConnected, onError }: Onboar
 
               <div className="flex items-center justify-between pt-2">
                 <button
-                  onClick={() => setStep(3)}
+                  disabled={pairingBusy} onClick={() => setStep(3)}
                   className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-2xl bg-[#1c222e] hover:bg-[#252c3b] text-sm font-medium text-slate-200"
                 >
                   <ArrowLeft className="w-4 h-4" />
@@ -554,11 +569,11 @@ export function OnboardingWizard({ deviceProfile, onConnected, onError }: Onboar
                 </button>
                 <button
                   onClick={handlePairAndConnect}
-                  disabled={digits.join('').length !== 6 || pairingBusy}
+                  disabled={!canSubmit || pairingBusy}
                   className="inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-[#0381fe] hover:bg-[#1a8eff] text-sm font-semibold text-white disabled:opacity-40"
                 >
                   <Wifi className="w-4 h-4" />
-                  {pairingBusy ? 'Pairing & Connecting...' : 'Pair & Connect'}
+                  {pairingBusy ? 'Working...' : paired ? 'Connect' : 'Pair & Connect'}
                 </button>
               </div>
             </>
